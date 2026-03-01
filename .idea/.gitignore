@@ -1,0 +1,27 @@
+# Default ignored files
+/shelf/
+/workspace.xml
+/tasks.xml
+/usage.statistics.xml
+
+# Android Studio UI & Device settings
+/assetWizardSettings.xml
+/deploymentTargetDropDown.xml
+/deploymentTargetSelector.xml
+/navEditor.xml
+/layout-devices.xml
+
+# Gradle & Build system generated files
+/caches/
+/compiler.xml
+/jarRepositories.xml
+/libraries/
+/modules.xml
+
+# App Insights & Profiler
+/appInsightsSettings.xml
+/AppInsightsSettings.xml
+
+# HTTP Requests and SQL dialects
+/httpRequests/
+/sqldialects.xml
