@@ -3,16 +3,16 @@
 基于 `PLAN.md` 和 `README.md` 中的产品路线图和架构设计，将 MVP 阶段的开发工作拆分为以下四个核心模块：
 
 ## 1. 基础架构搭建
-- [ ] **项目初始化**
+- [x] **项目初始化**
   - 使用 Kotlin 搭建基本的 Android 原生项目结构。
   - 配置必要基础依赖：Coroutines（异步处理）、Retrofit/OkHttp（网络请求）、Room/DataStore（本地化存储与日志）、Moshi/Gson（JSON 解析）。
-- [ ] **权限与清单配置**
+- [x] **权限与清单配置**
   - 在 `AndroidManifest.xml` 中声明 `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` 及 `INTERNET` 权限。
-- [ ] **UI 骨架与配置页界面**
+- [x] **UI 骨架与配置页界面**
   - 开发 MainActivity 首页，提供插件开关管理及审计日志的数据面板入口。
   - 开发 **Settings (设置页面)**：实现 BYOK (Bring Your Own Key) 表单配置（LLM Provider API Key, Base URL, 默认 Model）。
   - 实现一个简单的自测 (Self-Test) 按钮，通过发测试请求验证 API Key 可用性。
-- [ ] **本地存储层设计**
+- [x] **本地存储层设计**
   - 配置基于 Room (或简单 SQLite) 的本地数据库，用于存储 **审计日志 (Audit Log)** (记录每条通知原文、请求体、LLM 响应及执行的具体动作)。
   - 实现设置项及 Plugin 本地状态的持久化存储。
 
