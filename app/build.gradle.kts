@@ -76,6 +76,9 @@ dependencies {
     implementation(libs.moshi.kotlin)
     ksp(libs.moshi.kotlin.codegen)
 
+    // Logging
+    implementation(libs.timber)
+
     // Navigation Compose
     implementation(libs.navigation.compose)
 

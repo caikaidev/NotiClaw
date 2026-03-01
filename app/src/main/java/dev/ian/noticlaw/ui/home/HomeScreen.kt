@@ -29,7 +29,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.ian.noticlaw.ui.utils.PermissionUtils
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -39,6 +48,7 @@ fun HomeScreen(
 ) {
     val totalCount by viewModel.totalCount.collectAsState(initial = 0)
     val noiseCount by viewModel.noiseCount.collectAsState(initial = 0)
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -66,6 +76,53 @@ fun HomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val context = LocalContext.current
+            var hasNotificationPermission by remember { mutableStateOf(PermissionUtils.isNotificationListenerEnabled(context)) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            // Re-check permission when the app resumes (e.g., user returns from settings)
+            LaunchedEffect(lifecycleOwner) {
+                lifecycleOwner.lifecycle.currentStateFlow.collect { state ->
+                    if (state == Lifecycle.State.RESUMED) {
+                        hasNotificationPermission = PermissionUtils.isNotificationListenerEnabled(context)
+                    }
+                }
+            }
+
+            if (!hasNotificationPermission) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Notification Access Required",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "NotiClaw needs permission to read notifications to function.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Grant Permission")
+                        }
+                    }
+                }
+            }
+
             // ── Statistics Cards ──────────────────────────────
             Text(
                 text = "Dashboard",
@@ -114,6 +171,23 @@ fun HomeScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // ── Temporary Action Engine Test Button ──────────
+            FilledTonalButton(
+                onClick = {
+                    val engine = dev.ian.noticlaw.domain.ActionEngine(context, dev.ian.noticlaw.service.NotiGatewayService())
+                    engine.reNotify("Test Origin", "🦀 MVP Test Alert", "This is a high-priority alert surfaced by NotiClaw Action Engine.")
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            ) {
+                Text("Test Action Engine (reNotify)")
             }
 
             Spacer(modifier = Modifier.weight(1f))
