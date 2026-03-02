@@ -3,6 +3,7 @@ package dev.ian.noticlaw.service
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import android.util.Log
 import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.data.local.AuditLogEntity
@@ -51,14 +52,19 @@ class NotiGatewayService : NotificationListenerService() {
 
         // 2. Arrays (InboxStyle & MessagingStyle)
         val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            ?.joinToString("\n") { it.toString() } ?: ""
+            ?.joinToString("\n") { "• $it" } ?: ""
             
-        // For MessagingStyle, we try to extract historical messages if available.
-        // It's bundled in an Array of Parcels but we can extract strings defensively.
+        // For MessagingStyle (e.g., Telegram, SMS)
+        // Extract the full historical messages list using the official Notification.MessagingStyle API
         var messagesLog = ""
-        val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-        if (messages != null && messages.isNotEmpty()) {
-            messagesLog = "MessagingStyle Array length: ${messages.size} (Parsed via toString fallback)"
+        val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification)
+        if (messagingStyle != null && messagingStyle.messages.isNotEmpty()) {
+            val sb = java.lang.StringBuilder()
+            for (msg in messagingStyle.messages) {
+                val senderName = msg.person?.name ?: "User"
+                sb.append("[$senderName]: ${msg.text}\n")
+            }
+            messagesLog = sb.toString().trim()
         }
 
         // 3. Fallback View Text Extraction? (Skipped for performance unless deeply required. 
