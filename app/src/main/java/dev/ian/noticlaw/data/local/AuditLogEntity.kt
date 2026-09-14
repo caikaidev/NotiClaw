@@ -15,5 +15,10 @@ data class AuditLogEntity(
     val responseBody: String? = null,
     val verdict: String? = null,
     val actionTaken: String? = null,
+    val observationStatus: String = "UNKNOWN",
+    val decisionSource: String? = null,
+    val confidence: Float? = null,
+    val reason: String? = null,
+    val fallbackReason: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )

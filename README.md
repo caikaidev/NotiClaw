@@ -1,201 +1,130 @@
-# 🔔 NotiClaw — Notification-driven Mobile AI Agent
+# NotiClaw
 
-> Your personal AI agent that lives inside your notification bar. Filter noise. Surface signals. Act on what matters. 🦀
+> An open-source, local AI notification firewall for Android.
 
 ![Platform](https://img.shields.io/badge/platform-Android-green)
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
-![Status](https://img.shields.io/badge/status-MVP-orange)
+![Status](https://img.shields.io/badge/status-active%20prototype-orange)
 
-NotiClaw is an Android-first, notification-driven AI Agent. It intercepts every push notification, routes them through LLMs for semantic analysis, and executes follow-up actions via a plugin system. Run it locally with your own API key — your data never leaves your device.
+NotiClaw reads the notification information exposed by Android, applies user
+rules first, and uses an imported on-device model for ambiguous cases. It keeps
+the original notification whenever content or model output is not reliable.
 
-📘 Full business plan & roadmap → [PLAN.md](PLAN.md)
+The OSS and Play variants do not request `android.permission.INTERNET`, do not
+use remote AI, and do not include telemetry.
 
----
+## Current status
 
-## Highlights
+| Area | Status | What is implemented |
+|---|---|---|
+| Notification capture | Implemented | `NotificationListenerService`, standard fields, MessagingStyle, media metadata, redaction and truncation signals |
+| Local persistence | Implemented | Raw notification records and decision audit logs in Room |
+| Rule configuration | Implemented | Select up to three monitored apps and save one semantic rule per app |
+| Local AI pipeline | Prototype implemented | LiteRT-LM model import, prompt generation, serialized inference, structured response parsing and timeout fallback |
+| Safety controls | Implemented | Rules run before AI, low-quality observations fail open, model failures keep the source notification, model auto-dismiss is disabled |
+| Notification actions | Partial | Keep and high-priority re-notify are wired; automatic model-driven dismissal is intentionally disabled |
+| Privacy variants | Implemented | `oss` and `play` omit Internet permission; `dev` reserves Internet permission for explicit development benchmarks |
+| Distribution | Partial | Build variants and entitlement abstraction exist; Play Billing and release packaging are not implemented |
+| Validation | Partial | OSS unit tests pass; device compatibility, benchmark coverage and end-to-end instrumentation still need work |
 
-- **Notification Gateway** — capture all Android notifications via `NotificationListenerService`, extract package name, title, text, and `EXTRA_BIG_TEXT`.
-- **LLM Router** — match notifications to JSON-defined plugin prompts, call any OpenAI-compatible endpoint (BYOK), consume structured JSON outputs.
-- **Action Engine** — execute `cancelNotification`, re-publish high-priority alerts, log to local audit ledger.
-- **Plugin Ecosystem** — build JSON/JS plugins that stay independent; community plugins welcome.
-- **Privacy-first (BYOK)** — all processing happens on-device; no remote gateway, no data collection, bring your own API key.
-- **Transparent Audit Log** — inspect every notification processed, every LLM prompt/response, zero bytes sent to developer servers.
-
----
+NotiClaw does not currently bundle a model. A compatible `.litertlm` model must
+be imported by the user. No model should be redistributed until its license is
+recorded in [MODEL_LICENSES.md](MODEL_LICENSES.md).
 
 ## How it works
 
-```
-              Android Notification Bar
-                       │
-                       ▼
-         ┌──────────────────────────┐
-         │    Notification Gateway  │
-         │  (NotificationListener)  │
-         └────────────┬─────────────┘
-                      │
-         ┌────────────▼─────────────┐
-         │       LLM Router         │
-         │  (Plugin rule matching   │
-         │   + Model invocation)    │
-         └────────────┬─────────────┘
-                      │
-         ┌────────────▼─────────────┐
-         │     Action Engine        │
-         │  cancel · re-notify ·    │
-         │  log · deep-link · ...   │
-         └──────────────────────────┘
+```text
+Android notification
+        |
+        v
+NotificationExtractor
+        |
+        v
+FastRuleEngine
+        |
+        +---- definitive rule ----------+
+        |                               |
+        +---- ambiguous -> local model -+
+                                        |
+                                        v
+                                DecisionMerger
+                                        |
+                                        v
+                              Action + local audit
 ```
 
----
-
-## Everything we built so far
-
-### Core platform
-- Android notification listener service with real-time interception.
-- LLM routing engine with per-plugin system prompts and JSON schema output.
-- Action execution pipeline: cancel, re-notify (bypass DND), audit log.
-- BYOK model configuration (any OpenAI-compatible endpoint).
-
-### Plugins
-- **X (Twitter) · "Alpha 干货猎手"** — promote high-signal tweets from curated power users, auto-dismiss meme/noise posts.
-- **Reddit · "兴趣话题哨兵"** — highlight deep-technical posts around AI / indie hacking, mute generic memes.
-
-### Privacy & audit
-- On-device-only processing, zero telemetry.
-- Full audit log UI: prompts, responses, actions taken per notification.
-- Configurable LLM provider + base URL + model alias.
-
----
-
-## Quick start
+## Build
 
 ### Requirements
-- Android Studio Hedgehog+
-- Android 10+ device/emulator with notification listener permission
-- Your own LLM API key (OpenAI-compatible or self-hosted)
 
-### Clone & Build
+- JDK 17
+- Android SDK 36
+- Android device or emulator running API 24 or later
 
-```bash
-git clone https://github.com/<your-handle>/NotiClaw.git
-cd NotiClaw
-./gradlew assembleDebug
+Build the privacy-hardened OSS variant:
+
+```shell
+./gradlew assembleOssDebug
 ```
 
-Install to device:
+Install it on a connected device:
 
-```bash
-./gradlew :app:installDebug
-# or: adb install app/build/outputs/apk/debug/app-debug.apk
+```shell
+./gradlew installOssDebug
 ```
 
-### Permissions
+Run the public validation checks:
 
-1. Enable NotiClaw notification listener service in **Settings → Notifications → Notification access**.
-2. (Optional) Grant "Draw over other apps" for rich re-notify flows.
-3. Disable battery optimization for persistent background operation.
-
-### BYOK setup
-
-1. Launch NotiClaw → **Settings → LLM Provider**.
-2. Paste your API key + Base URL.
-3. Choose a default model (e.g. `gpt-4o-mini`).
-4. Run the built-in self-test to verify your key.
-
-### Try the sample plugins
-
-```
-Plugin Gallery → enable "X Filter" + "Reddit Interest Guard" → watch the audit log
+```shell
+./gradlew testOssDebugUnitTest
+./gradlew lintOssDebug
+./gradlew assembleOssDebug
 ```
 
----
+## Device setup
 
-## Plugin system
+1. Install and open NotiClaw.
+2. Grant notification access when prompted.
+3. On Android 13 or later, allow notifications so HIGH decisions can be
+   surfaced by NotiClaw.
+4. Open **Settings**, import a compatible `.litertlm` model, and select the apps
+   to monitor.
+5. Describe what deserves attention for each selected app.
+6. Review decisions and fallback reasons in **Audit Log**.
 
-Plugins are independent JSON/JS modules that interact with NotiClaw via a documented API. They are treated as **independent works** — you can keep them closed-source or commercial.
+Only notification content exposed by Android can be analyzed. Hidden, empty,
+media-only, or possibly truncated content is handled conservatively.
 
-### Plugin anatomy
+## Privacy and security
 
-| Field       | Description                                         |
-|-------------|-----------------------------------------------------|
-| `trigger`   | Android package name to match (e.g. `com.twitter.android`) |
-| `prompt`    | System prompt template injected with notification text |
-| `schema`    | Expected JSON output structure from LLM                |
-| `actions`   | Map of LLM verdicts → action sequences                 |
+- OSS and Play builds have no direct Internet permission.
+- Notification content, rules, models, and audit records stay in app-local
+  storage.
+- NotiClaw does not automatically pass notification content to browsers, share
+  intents, networks, or exported services.
+- No analytics or crash-upload SDK is configured.
+- Development builds must not be represented as privacy-hardened releases.
 
-### Example: X (Twitter) plugin
+See [SECURITY.md](SECURITY.md) for reporting and security boundaries.
 
-```json
-{
-  "name": "x-alpha-hunter",
-  "trigger": "com.twitter.android",
-  "prompt": "Classify this tweet notification as Signal or Noise...",
-  "actions": {
-    "Noise": ["cancelNotification"],
-    "Signal": ["cancelNotification", "reNotify:high:🌟"]
-  }
-}
-```
+## Known limitations
 
-> Want to build your own plugin? Follow `plugins/README` (coming soon), fork this repo, and open a PR.
-
----
-
-## Roadmap
-
-- ✅ **MVP** — Android notification gateway + LLM router + sample plugins (X, Reddit)
-- 🔜 **Shizuku integration** — system-level keep-alive for aggressive OEM killers (MIUI, ColorOS, etc.)
-- 🔜 **Deep-link content fetcher** — extract full article/tweet text beyond `EXTRA_BIG_TEXT` truncation
-- 🔜 **On-device LLM** — MLC-LLM / llama.cpp with 1.5B–3B models, full offline mode (no INTERNET permission needed)
-- 🔜 **Plugin marketplace** — community plugins for auto-accounting, OTP extraction, smart notification grouping
-- 🔜 **Voice assistant integration** — iFlytek SDK for wake word + speech-to-text command pipeline
-
----
-
-## Open source & privacy
-
-### License
-NotiClaw core is licensed under **GNU GPLv3**. Full text → [`LICENSE`](LICENSE).
-
-### Plugin exemption
-JSON/JS plugins that interact via the documented API are treated as **independent works** — they may be closed-source or commercial. Plugin repos should declare their own license.
-
-### BYOK commitment
-- API keys live on-device only. The team does **not** proxy or log your traffic.
-- Default build contains zero remote endpoints to developer servers.
-- Audit log confirms all data flow at a glance.
-
-### Dual licensing
-Commercial / enterprise licensing is planned for the future. Contact maintainers via Issues or email if you have enterprise requirements.
-
-> 若与英文原文冲突，以 [`LICENSE`](LICENSE) 为准。详细中文说明请参阅 [PLAN.md](PLAN.md)。
-
----
+- No model is bundled or downloaded by the app.
+- Local model compatibility and performance depend on the device and model.
+- Automatic model-driven notification dismissal is disabled.
+- Custom `RemoteViews` extraction is best effort.
+- Play purchase and restore flows are not implemented.
+- Instrumentation and broad real-device compatibility testing are incomplete.
 
 ## Contributing
 
-1. **Star / Fork** the repository.
-2. Review [PLAN.md](PLAN.md) for strategy context and [open issues](../../issues) for what's next.
-3. File Issues / PRs with environment info + reproduction steps.
-4. Run lint + tests before submission:
-   ```bash
-   ./gradlew lintDebug
-   ./gradlew testDebugUnitTest
-   ```
-5. By submitting a PR, you confirm you have read the [open source & privacy](#open-source--privacy) section and agree to comply.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change. Keep real
+notification content, credentials, private product plans, pricing material, and
+non-anonymized benchmark data out of commits.
 
----
-
-## Community
-
-- 💬 GitHub Issues / Discussions (coming soon)
-- 🐦 Follow `#NotiClaw` on X (Twitter) for demos and updates
-- 📦 Share plugin ideas under `plugins-community/`
-
----
+Dependency notices are tracked in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 
-GPLv3. See [`LICENSE`](LICENSE) for the official text.  
-Commercial / dual-licensing options are planned — reach out via Issues for enterprise needs.
+NotiClaw is licensed under GNU GPLv3. See [LICENSE](LICENSE).

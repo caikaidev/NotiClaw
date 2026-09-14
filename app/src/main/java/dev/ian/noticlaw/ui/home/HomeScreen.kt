@@ -1,5 +1,10 @@
 package dev.ian.noticlaw.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,8 +41,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.ian.noticlaw.R
 import dev.ian.noticlaw.ui.utils.PermissionUtils
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,11 +57,25 @@ fun HomeScreen(
     val totalCount by viewModel.totalCount.collectAsState(initial = 0)
     val noiseCount by viewModel.noiseCount.collectAsState(initial = 0)
     val context = LocalContext.current
+    var canPostNotifications by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        canPostNotifications = granted
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("🦀 NotiClaw") },
+                title = { Text(stringResource(R.string.home_title)) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -62,7 +84,7 @@ fun HomeScreen(
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(
                             imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings"
+                            contentDescription = stringResource(R.string.settings)
                         )
                     }
                 }
@@ -102,12 +124,12 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Notification Access Required",
+                            text = stringResource(R.string.notification_access_required),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "NotiClaw needs permission to read notifications to function.",
+                            text = stringResource(R.string.notification_access_desc),
                             style = MaterialTheme.typography.bodyMedium
                         )
                         FilledTonalButton(
@@ -117,7 +139,41 @@ fun HomeScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Grant Permission")
+                            Text(stringResource(R.string.grant_permission))
+                        }
+                    }
+                }
+            }
+
+            if (!canPostNotifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.post_notification_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.post_notification_desc),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                notificationPermissionLauncher.launch(
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(R.string.post_notification_button))
                         }
                     }
                 }
@@ -125,7 +181,7 @@ fun HomeScreen(
 
             // ── Statistics Cards ──────────────────────────────
             Text(
-                text = "Dashboard",
+                text = stringResource(R.string.dashboard_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -136,26 +192,26 @@ fun HomeScreen(
             ) {
                 StatCard(
                     modifier = Modifier.weight(1f),
-                    label = "Processed",
+                    label = stringResource(R.string.stat_processed),
                     value = "$totalCount"
                 )
                 StatCard(
                     modifier = Modifier.weight(1f),
-                    label = "Noise Filtered",
+                    label = stringResource(R.string.stat_noise_filtered),
                     value = "$noiseCount"
                 )
                 StatCard(
                     modifier = Modifier.weight(1f),
-                    label = "Data Uploaded",
-                    value = "0 B"
+                    label = stringResource(R.string.stat_data_uploaded),
+                    value = stringResource(R.string.stat_data_uploaded_zero)
                 )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // ── Plugin Section (placeholder) ─────────────────
+            // ── Local AI status ──────────────────────────────
             Text(
-                text = "Plugins",
+                text = stringResource(R.string.local_ai_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -166,7 +222,7 @@ fun HomeScreen(
                 )
             ) {
                 Text(
-                    text = "No plugins installed yet.\nPlugins will appear here once Module 3 (LLM Router) is implemented.",
+                    text = stringResource(R.string.local_ai_desc),
                     modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -175,21 +231,6 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // ── Temporary Action Engine Test Button ──────────
-            FilledTonalButton(
-                onClick = {
-                    val engine = dev.ian.noticlaw.domain.ActionEngine(context, dev.ian.noticlaw.service.NotiGatewayService())
-                    engine.reNotify("Test Origin", "🦀 MVP Test Alert", "This is a high-priority alert surfaced by NotiClaw Action Engine.")
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                )
-            ) {
-                Text("Test Action Engine (reNotify)")
-            }
-
             Spacer(modifier = Modifier.weight(1f))
 
             // ── Audit Log Button ─────────────────────────────
@@ -197,7 +238,7 @@ fun HomeScreen(
                 onClick = onNavigateToAuditLog,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("View Audit Log")
+                Text(stringResource(R.string.view_audit_log))
             }
         }
     }

@@ -1,0 +1,103 @@
+package dev.ian.noticlaw.ai.local
+
+import dev.ian.noticlaw.domain.analyzer.AnalysisResult
+import dev.ian.noticlaw.domain.analyzer.DecisionSource
+import dev.ian.noticlaw.domain.analyzer.NotificationAnalyzer
+import dev.ian.noticlaw.domain.analyzer.Priority
+import dev.ian.noticlaw.domain.notification.NormalizedNotification
+import dev.ian.noticlaw.domain.rules.AnalysisRules
+
+interface LiteRtEngine {
+    val isReady: Boolean
+
+    suspend fun generate(prompt: String): String
+}
+
+class UnavailableLiteRtEngine : LiteRtEngine {
+    override val isReady: Boolean = false
+
+    override suspend fun generate(prompt: String): String {
+        error("No compatible local model has been imported.")
+    }
+}
+
+class LiteRtNotificationAnalyzer(
+    private val engine: LiteRtEngine,
+    private val promptBuilder: PromptBuilder = PromptBuilder(),
+    private val responseParser: ModelResponseParser = ModelResponseParser()
+) : NotificationAnalyzer {
+    override suspend fun analyze(
+        notification: NormalizedNotification,
+        rules: AnalysisRules
+    ): AnalysisResult {
+        check(engine.isReady) { "Local model engine is unavailable." }
+        return responseParser.parse(engine.generate(promptBuilder.build(notification, rules)))
+    }
+}
+
+class PromptBuilder(
+    private val maxInputCharacters: Int = 4_000
+) {
+    fun build(
+        notification: NormalizedNotification,
+        rules: AnalysisRules
+    ): String {
+        val userRules = rules.semanticRules.joinToString("\n") { "- $it" }
+            .ifBlank { "- No semantic rules configured." }
+        val content = notification.displayContent().truncateHeadAndTail(maxInputCharacters)
+        return """
+            You classify Android notifications. Never infer missing content.
+            Return exactly four lines:
+            PRIORITY: HIGH|NORMAL|LOW
+            SUMMARY: one short sentence or NONE
+            CONFIDENCE: 0.0 to 1.0
+            REASON: one short sentence
+
+            User rules:
+            $userRules
+
+            App: ${notification.appName ?: notification.packageName}
+            Title: ${notification.displayTitle() ?: "[not available]"}
+            Observation: ${notification.observation.status}
+            Content:
+            $content
+        """.trimIndent()
+    }
+
+    private fun String.truncateHeadAndTail(limit: Int): String {
+        if (length <= limit) {
+            return this
+        }
+        val half = (limit - TRUNCATION_MARKER.length) / 2
+        return take(half) + TRUNCATION_MARKER + takeLast(half)
+    }
+
+    private companion object {
+        const val TRUNCATION_MARKER = "\n[NOTICLAW_INPUT_TRUNCATED]\n"
+    }
+}
+
+class ModelResponseParser {
+    fun parse(response: String): AnalysisResult {
+        val values = response.lineSequence()
+            .mapNotNull { line ->
+                val separator = line.indexOf(':')
+                if (separator <= 0) null
+                else line.substring(0, separator).trim().uppercase() to
+                    line.substring(separator + 1).trim()
+            }
+            .toMap()
+        val priority = runCatching {
+            Priority.valueOf(requireNotNull(values["PRIORITY"]).uppercase())
+        }.getOrElse { error("Local model returned an invalid priority.") }
+        val confidence = values["CONFIDENCE"]?.toFloatOrNull()
+            ?: error("Local model returned invalid confidence.")
+        return AnalysisResult(
+            priority = priority,
+            summary = values["SUMMARY"]?.takeUnless { it.equals("NONE", ignoreCase = true) },
+            confidence = confidence,
+            reason = values["REASON"],
+            source = DecisionSource.LOCAL_MODEL
+        )
+    }
+}

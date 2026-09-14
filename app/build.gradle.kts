@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -21,6 +23,28 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("dev") {
+            dimension = "distribution"
+            buildConfigField("String", "DISTRIBUTION", "\"dev\"")
+            buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
+            buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
+        }
+        create("oss") {
+            dimension = "distribution"
+            buildConfigField("String", "DISTRIBUTION", "\"oss\"")
+            buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
+            buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("String", "DISTRIBUTION", "\"play\"")
+            buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
+            buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -31,14 +55,18 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-    kotlinOptions {
-        jvmTarget = "11"
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -63,24 +91,14 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
 
-    // DataStore
-    implementation(libs.datastore.preferences)
-
-    // Retrofit + OkHttp
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.moshi)
-    implementation(libs.okhttp)
-    implementation(libs.okhttp.logging.interceptor)
-
-    // Moshi
-    implementation(libs.moshi.kotlin)
-    ksp(libs.moshi.kotlin.codegen)
-
     // Logging
     implementation(libs.timber)
 
     // Navigation Compose
     implementation(libs.navigation.compose)
+
+    // On-device language model runtime
+    implementation(libs.litertlm.android)
 
     // Testing
     testImplementation(libs.junit)

@@ -1,0 +1,90 @@
+package dev.ian.noticlaw.domain.analyzer
+
+import dev.ian.noticlaw.domain.notification.NormalizedNotification
+import dev.ian.noticlaw.domain.rules.RuleDecision
+
+class DecisionMerger(
+    private val minimumModelConfidence: Float = 0.55f,
+    private val allowModelAutoDismiss: Boolean = false
+) {
+    fun merge(
+        notification: NormalizedNotification,
+        ruleDecision: RuleDecision,
+        modelResult: Result<AnalysisResult>?
+    ): NotificationDecision {
+        if (ruleDecision is RuleDecision.Matched) {
+            return buildDecision(
+                notification = notification,
+                result = AnalysisResult(
+                    priority = ruleDecision.priority,
+                    summary = null,
+                    confidence = 1f,
+                    reason = ruleDecision.reason,
+                    source = DecisionSource.HARD_RULE
+                ),
+                allowDismiss = true
+            )
+        }
+
+        if (!notification.eligibility.mayClassify) {
+            return defaultKeep(
+                notification.eligibility.reason ?: "Notification context is insufficient."
+            )
+        }
+
+        val result = modelResult?.getOrNull()
+        if (result == null) {
+            val failure = modelResult?.exceptionOrNull()?.message
+            return defaultKeep(failure ?: "Local model is unavailable.")
+        }
+        if (result.source != DecisionSource.LOCAL_MODEL) {
+            return defaultKeep("Analyzer returned an invalid decision source.")
+        }
+        if (!result.confidence.isFinite() || result.confidence !in 0f..1f) {
+            return defaultKeep("Local model returned invalid confidence.")
+        }
+        if (result.confidence < minimumModelConfidence) {
+            return defaultKeep("Local model confidence is below the safety threshold.")
+        }
+
+        return buildDecision(
+            notification = notification,
+            result = result,
+            allowDismiss = allowModelAutoDismiss
+        )
+    }
+
+    private fun buildDecision(
+        notification: NormalizedNotification,
+        result: AnalysisResult,
+        allowDismiss: Boolean
+    ): NotificationDecision {
+        val action = when (result.priority) {
+            Priority.HIGH -> ActionDirective.RE_NOTIFY
+            Priority.NORMAL -> ActionDirective.KEEP
+            Priority.LOW -> if (allowDismiss && notification.eligibility.mayAutoDismiss) {
+                ActionDirective.DISMISS
+            } else {
+                ActionDirective.KEEP
+            }
+        }
+        return NotificationDecision(
+            priority = result.priority,
+            summary = result.summary,
+            confidence = result.confidence,
+            reason = result.reason ?: "No explanation was provided.",
+            source = result.source,
+            action = action
+        )
+    }
+
+    private fun defaultKeep(reason: String): NotificationDecision = NotificationDecision(
+        priority = Priority.NORMAL,
+        summary = null,
+        confidence = 1f,
+        reason = "Kept by fail-open policy.",
+        source = DecisionSource.DEFAULT,
+        action = ActionDirective.KEEP,
+        fallbackReason = reason
+    )
+}

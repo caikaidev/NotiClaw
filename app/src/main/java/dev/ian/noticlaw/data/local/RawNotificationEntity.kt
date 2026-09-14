@@ -12,9 +12,12 @@ import androidx.room.PrimaryKey
 data class RawNotificationEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+    val notificationKey: String? = null,
     val packageName: String,
     val appName: String? = null,
     val title: String?,
-    val content: String, // 聚合了 text, bigText, subText, lines 等全量数据
+    val content: String,
+    val observationStatus: String = "UNKNOWN",
+    val observationReasons: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )

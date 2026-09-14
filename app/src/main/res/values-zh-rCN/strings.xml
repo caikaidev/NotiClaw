@@ -1,0 +1,78 @@
+<resources>
+    <string name="app_name">NotiClaw</string>
+    <string name="home_title">🦀 NotiClaw</string>
+    <string name="settings">设置</string>
+    <string name="cd_back">返回</string>
+
+    <!-- 主屏幕 -->
+    <string name="notification_access_required">需要通知读取权限</string>
+    <string name="notification_access_desc">NotiClaw 需要读取通知权限才能正常运行。</string>
+    <string name="grant_permission">授予权限</string>
+    <string name="post_notification_title">重要提醒通知权限</string>
+    <string name="post_notification_desc">允许发送通知，以便 NotiClaw 能够及时呈现高优先级决策提醒。若发送失败，系统始终会保留原始通知。</string>
+    <string name="post_notification_button">允许重要提醒</string>
+    <string name="dashboard_title">仪表盘</string>
+    <string name="stat_processed">已处理</string>
+    <string name="stat_noise_filtered">已过滤杂音</string>
+    <string name="stat_data_uploaded">已上传数据</string>
+    <string name="stat_data_uploaded_zero">0 B</string>
+    <string name="local_ai_title">本地 AI</string>
+    <string name="local_ai_desc">优先执行规则。对于不确定的通知，将在有可用本地模型时使用模型进行分析。任何异常都会保留原始通知。</string>
+    <string name="view_audit_log">查看审计日志</string>
+
+    <!-- 设置屏幕 -->
+    <string name="privacy_and_ai_title">隐私与 AI</string>
+    <string name="privacy_status_title">可验证的隐私状态</string>
+    <string name="status_network_permission">网络权限</string>
+    <string name="status_remote_ai">远程 AI</string>
+    <string name="status_telemetry">遥测数据</string>
+    <string name="status_model">模型</string>
+    <string name="status_distribution">分发渠道</string>
+    <string name="status_granted">已授权</string>
+    <string name="status_not_granted">未授权</string>
+    <string name="status_enabled">已启用</string>
+    <string name="status_disabled">已禁用</string>
+    <string name="status_none">无</string>
+    <string name="status_model_local">本地</string>
+    <string name="local_model_title">本地模型</string>
+    <string name="no_model_imported">未导入 .litertlm 模型。分析遇不确定时将自动放行并保留通知。</string>
+    <string name="model_info_format">%1$s\n%2$s\nSHA-256: %3$s…</string>
+    <string name="import_local_model">导入本地模型</string>
+    <string name="replace_local_model">更换本地模型</string>
+    <string name="importing_model">正在导入模型…</string>
+    <string name="model_imported_success">模型已导入并就绪。</string>
+    <string name="model_import_failed">模型导入失败。</string>
+    <string name="monitored_apps_title">受监控的应用</string>
+    <string name="apps_selected_count">已选择 %1$d / %2$d 个应用</string>
+    <string name="choose_apps">选择应用</string>
+    <string name="app_list_disclosure_title">显示本机应用？</string>
+    <string name="app_list_disclosure_message">为了让你在应用发送通知前完成选择，NotiClaw 将读取可启动应用的名称、图标和包名。列表仅在本机使用，绝不会上传。</string>
+    <string name="app_list_local_only">这里会显示可启动应用和曾经捕获到通知的应用。应用列表仅保留在本机。</string>
+    <string name="continue_action">继续</string>
+    <string name="cancel">取消</string>
+    <string name="done">完成</string>
+    <string name="search_apps">搜索应用</string>
+    <string name="no_apps_configured">尚未选择应用。你可以立即选择，之后捕获到的应用也会显示在这里。</string>
+    <string name="no_apps_available">未找到可启动或曾经捕获到通知的应用。</string>
+    <string name="no_apps_match_search">没有符合搜索条件的应用。</string>
+    <string name="free_tier_limit_format">免费版本最多支持监控 %1$d 个应用。</string>
+    <string name="captured_count">已捕获 %1$d 条</string>
+    <string name="no_notifications_captured">尚未捕获通知</string>
+    <string name="rule_label">哪些通知值得关注？</string>
+    <string name="rule_placeholder">需要立即回复的消息标记为 HIGH</string>
+    <string name="save_rule">保存规则</string>
+    <string name="privacy_disclaimer">通知内容均在本地处理和存储。NotiClaw 绝不会自动通过浏览器、分享、后台服务或网络外传通知内容。</string>
+
+    <!-- 审计日志屏幕 -->
+    <string name="audit_log_title">审计日志</string>
+    <string name="no_logs_title">暂无日志</string>
+    <string name="no_logs_desc">已处理的通知将显示在此处</string>
+    <string name="audit_via">通过 %1$s</string>
+    <string name="audit_observation_action">观察状态：%1$s • 操作：%2$s</string>
+    <string name="audit_ai_skipped">已跳过 AI 分析：%1$s</string>
+    <string name="action_keep">KEEP</string>
+
+    <!-- 通知渠道 -->
+    <string name="notification_channel_name">NotiClaw 重要提醒</string>
+    <string name="notification_channel_desc">由 NotiClaw 筛选并呈递的高优先级重要通知</string>
+</resources>

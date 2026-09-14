@@ -27,10 +27,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.ian.noticlaw.R
 import dev.ian.noticlaw.data.local.AuditLogEntity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,7 +49,7 @@ fun AuditLogScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Audit Log") },
+                title = { Text(stringResource(R.string.audit_log_title)) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -56,7 +58,7 @@ fun AuditLogScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = stringResource(R.string.cd_back)
                         )
                     }
                 }
@@ -76,12 +78,12 @@ fun AuditLogScreen(
                         style = MaterialTheme.typography.displayLarge
                     )
                     Text(
-                        text = "No logs yet",
+                        text = stringResource(R.string.no_logs_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Processed notifications will appear here",
+                        text = stringResource(R.string.no_logs_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -167,11 +169,36 @@ private fun AuditLogItem(log: AuditLogEntity) {
                 }
                 if (log.pluginName != null) {
                     Text(
-                        text = "via ${log.pluginName}",
+                        text = stringResource(
+                            R.string.audit_via,
+                            log.decisionSource ?: log.pluginName
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+            Text(
+                text = stringResource(
+                    R.string.audit_observation_action,
+                    log.observationStatus,
+                    log.actionTaken ?: stringResource(R.string.action_keep)
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            log.reason?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            log.fallbackReason?.let {
+                Text(
+                    text = stringResource(R.string.audit_ai_skipped, it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
             }
         }
     }

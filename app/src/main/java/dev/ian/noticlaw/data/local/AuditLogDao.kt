@@ -20,6 +20,6 @@ interface AuditLogDao {
     @Query("SELECT COUNT(*) FROM audit_log")
     fun count(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM audit_log WHERE verdict = 'Noise' OR verdict = 'Irrelevant'")
+    @Query("SELECT COUNT(*) FROM audit_log WHERE verdict = 'LOW'")
     fun noiseCount(): Flow<Int>
 }
