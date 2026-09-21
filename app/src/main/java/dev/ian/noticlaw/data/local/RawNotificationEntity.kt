@@ -19,5 +19,7 @@ data class RawNotificationEntity(
     val content: String,
     val observationStatus: String = "UNKNOWN",
     val observationReasons: String? = null,
+    val normalizedPayload: String? = null,
+    val capturedAt: Long? = null,
     val timestamp: Long = System.currentTimeMillis()
 )

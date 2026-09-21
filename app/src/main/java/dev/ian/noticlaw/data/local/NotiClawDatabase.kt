@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [AuditLogEntity::class, RawNotificationEntity::class],
-    version = 3,
+    version = 5,
     exportSchema = false
 )
 abstract class NotiClawDatabase : RoomDatabase() {
@@ -28,7 +28,7 @@ abstract class NotiClawDatabase : RoomDatabase() {
                     NotiClawDatabase::class.java,
                     "noticlaw.db"
                 )
-                    .addMigrations(MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -59,6 +59,57 @@ abstract class NotiClawDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "ALTER TABLE audit_log ADD COLUMN fallbackReason TEXT"
+                )
+            }
+        }
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS raw_notifications (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        packageName TEXT NOT NULL,
+                        appName TEXT,
+                        title TEXT,
+                        content TEXT NOT NULL,
+                        timestamp INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE raw_notifications ADD COLUMN normalizedPayload TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE raw_notifications ADD COLUMN capturedAt INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE audit_log ADD COLUMN processingStartedAt INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE audit_log ADD COLUMN processingDurationMillis INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE audit_log ADD COLUMN notificationKey TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE audit_log ADD COLUMN rawNotificationId INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE audit_log ADD COLUMN requestedAction TEXT"
+                )
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE audit_log ADD COLUMN modelDurationMillis INTEGER"
                 )
             }
         }

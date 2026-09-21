@@ -30,6 +30,9 @@ class RuleRepository(
         )
     }
 
+    fun isMonitored(packageName: String): Boolean =
+        packageName in _configuration.value.monitoredPackages
+
     fun setMonitored(packageName: String, monitored: Boolean, maximumApps: Int): Boolean {
         val updated = _configuration.value.monitoredPackages.toMutableSet()
         if (monitored && packageName !in updated && updated.size >= maximumApps) {

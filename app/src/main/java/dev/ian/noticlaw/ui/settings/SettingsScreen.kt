@@ -63,6 +63,7 @@ import dev.ian.noticlaw.NotiClawApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +82,8 @@ fun SettingsScreen(
     var showAppListDisclosure by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     val ruleSettings by viewModel.ruleSettings.collectAsState()
+    val modelBackendStatus by viewModel.modelBackendStatus.collectAsState()
+    val modelTestState by viewModel.modelTestState.collectAsState()
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -90,9 +93,17 @@ fun SettingsScreen(
                 }
                 result.onSuccess {
                     activeModel = it
+                    viewModel.resetModelTest()
                     importMessage = context.getString(R.string.model_imported_success)
+                    Timber.i(
+                        "event=model_imported file=%s sizeBytes=%d sha256=%s",
+                        it.file.name,
+                        it.sizeBytes,
+                        it.sha256
+                    )
                 }.onFailure {
                     importMessage = it.message ?: context.getString(R.string.model_import_failed)
+                    Timber.e(it, "event=model_import_failed")
                 }
             }
         }
@@ -180,12 +191,30 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Text(
+                text = stringResource(
+                    R.string.model_backend_status,
+                    modelBackendStatus.activeBackend?.name
+                        ?: stringResource(R.string.model_backend_not_selected),
+                    modelBackendStatus.phase.name
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            modelBackendStatus.fallbackReason?.let { reason ->
+                Text(
+                    text = stringResource(R.string.model_backend_fallback, reason),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
             Button(
                 onClick = {
                     modelPicker.launch(
                         arrayOf("application/octet-stream", "application/zip", "*/*")
                     )
                 },
+                enabled = modelTestState !is ModelTestState.Running,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -202,6 +231,119 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+            }
+            OutlinedButton(
+                onClick = viewModel::testLocalModel,
+                enabled = activeModel != null && modelTestState !is ModelTestState.Running,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (modelTestState is ModelTestState.Running) {
+                        stringResource(R.string.testing_local_model)
+                    } else {
+                        stringResource(R.string.test_local_model)
+                    }
+                )
+            }
+            when (val state = modelTestState) {
+                ModelTestState.Idle -> Unit
+                ModelTestState.Running -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                        Text(
+                            text = stringResource(R.string.model_test_wait_message),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                is ModelTestState.Success -> {
+                    val result = state.result
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.model_test_success),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.model_test_backend,
+                                    result.warmRun.backendName
+                                        ?: stringResource(R.string.model_backend_not_selected)
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            result.coldRun.backendFallbackReason?.let { reason ->
+                                Text(
+                                    text = stringResource(
+                                        R.string.model_backend_fallback,
+                                        reason
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            Text(
+                                text = stringResource(
+                                    R.string.model_test_cold_result,
+                                    formatDuration(result.coldRun.durationMillis),
+                                    stringResource(
+                                        if (result.coldRunWithinBudget) {
+                                            R.string.model_test_within_budget
+                                        } else {
+                                            R.string.model_test_over_budget
+                                        }
+                                    )
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.model_test_warm_result,
+                                    formatDuration(result.warmRun.durationMillis),
+                                    stringResource(
+                                        if (result.warmRunWithinBudget) {
+                                            R.string.model_test_within_budget
+                                        } else {
+                                            R.string.model_test_over_budget
+                                        }
+                                    )
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.model_test_parsed_result,
+                                    result.warmRun.parsedResult.priority.name,
+                                    result.warmRun.parsedResult.confidence
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = stringResource(R.string.model_test_output),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = result.warmRun.responsePreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                is ModelTestState.Failure -> {
+                    Text(
+                        text = stringResource(R.string.model_test_failed, state.reason),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
 
             Text(
@@ -561,6 +703,9 @@ private fun formatBytes(bytes: Long): String {
     val mib = bytes / (1024.0 * 1024.0)
     return "%.1f MiB".format(mib)
 }
+
+private fun formatDuration(durationMillis: Long): String =
+    "%.2f s".format(durationMillis / 1_000.0)
 
 @Composable
 private fun StatusCard(label: String, value: String) {

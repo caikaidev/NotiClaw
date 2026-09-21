@@ -9,8 +9,22 @@ import dev.ian.noticlaw.domain.rules.AnalysisRules
 
 interface LiteRtEngine {
     val isReady: Boolean
+    val activeBackendName: String?
+        get() = null
+    val backendFallbackReason: String?
+        get() = null
 
     suspend fun generate(prompt: String): String
+
+    /**
+     * Called when an inference request timed out. Native generation may still be
+     * running in the background, so implementations should defer any cleanup until
+     * the next [generate] call rather than touching the live engine here.
+     */
+    fun markInferenceTimedOut() {}
+
+    /** Releases the loaded model and native resources, e.g. under memory pressure. */
+    suspend fun release() {}
 }
 
 class UnavailableLiteRtEngine : LiteRtEngine {
@@ -47,6 +61,7 @@ class PromptBuilder(
         val content = notification.displayContent().truncateHeadAndTail(maxInputCharacters)
         return """
             You classify Android notifications. Never infer missing content.
+            Do not think, do not use <think> tags, output only the answer.
             Return exactly four lines:
             PRIORITY: HIGH|NORMAL|LOW
             SUMMARY: one short sentence or NONE
@@ -79,7 +94,7 @@ class PromptBuilder(
 
 class ModelResponseParser {
     fun parse(response: String): AnalysisResult {
-        val values = response.lineSequence()
+        val values = stripThinking(response).lineSequence()
             .mapNotNull { line ->
                 val separator = line.indexOf(':')
                 if (separator <= 0) null
@@ -98,6 +113,23 @@ class ModelResponseParser {
             confidence = confidence,
             reason = values["REASON"],
             source = DecisionSource.LOCAL_MODEL
+        )
+    }
+
+    private fun stripThinking(response: String): String {
+        var text = THINK_BLOCK_REGEX.replace(response, "")
+        val unclosedThink = text.indexOf(THINK_OPEN_TAG, ignoreCase = true)
+        if (unclosedThink >= 0) {
+            text = text.substring(0, unclosedThink)
+        }
+        return text.trim()
+    }
+
+    private companion object {
+        const val THINK_OPEN_TAG = "<think>"
+        val THINK_BLOCK_REGEX = Regex(
+            "<think>.*?</think>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
         )
     }
 }

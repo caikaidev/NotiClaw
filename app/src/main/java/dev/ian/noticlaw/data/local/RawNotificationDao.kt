@@ -17,6 +17,9 @@ interface RawNotificationDao {
     @Query("SELECT * FROM raw_notifications ORDER BY timestamp DESC")
     fun observeAll(): Flow<List<RawNotificationEntity>>
 
+    @Query("SELECT * FROM raw_notifications ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllForExport(): List<RawNotificationEntity>
+
     @Query("SELECT * FROM raw_notifications WHERE packageName = :packageName ORDER BY timestamp DESC")
     fun observeByPackage(packageName: String): Flow<List<RawNotificationEntity>>
 

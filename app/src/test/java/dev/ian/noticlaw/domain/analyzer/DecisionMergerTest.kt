@@ -59,6 +59,53 @@ class DecisionMergerTest {
     }
 
     @Test
+    fun lowConfidenceFallbackPreservesModelConfidence() {
+        val decision = DecisionMerger().merge(
+            notification = testNotification(),
+            ruleDecision = RuleDecision.NoMatch,
+            modelResult = Result.success(
+                AnalysisResult(
+                    priority = Priority.HIGH,
+                    summary = null,
+                    confidence = 0.2f,
+                    reason = "Unsure",
+                    source = DecisionSource.LOCAL_MODEL
+                )
+            )
+        )
+
+        assertEquals(DecisionSource.DEFAULT, decision.source)
+        assertEquals(ActionDirective.KEEP, decision.action)
+        assertEquals(0.2f, decision.confidence, 0.0001f)
+        assertEquals(
+            "Model confidence is below the safety threshold.",
+            decision.fallbackReason
+        )
+    }
+
+    @Test
+    fun remoteModelDecisionIsAccepted() {
+        val decision = DecisionMerger().merge(
+            notification = testNotification(),
+            ruleDecision = RuleDecision.NoMatch,
+            modelResult = Result.success(
+                AnalysisResult(
+                    priority = Priority.HIGH,
+                    summary = "Bill due tomorrow",
+                    confidence = 0.92f,
+                    reason = "Matches billing rule",
+                    source = DecisionSource.REMOTE_MODEL
+                )
+            )
+        )
+
+        assertEquals(DecisionSource.REMOTE_MODEL, decision.source)
+        assertEquals(Priority.HIGH, decision.priority)
+        assertEquals(ActionDirective.RE_NOTIFY, decision.action)
+        assertEquals("Bill due tomorrow", decision.summary)
+    }
+
+    @Test
     fun analyzerFailureFailsOpen() {
         val decision = DecisionMerger().merge(
             notification = testNotification(),

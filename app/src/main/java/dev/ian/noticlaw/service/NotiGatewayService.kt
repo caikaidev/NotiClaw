@@ -6,8 +6,10 @@ import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.domain.action.ActionEngine
 import dev.ian.noticlaw.domain.action.NotificationCanceller
 import dev.ian.noticlaw.domain.notification.NotificationExtractor
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -17,6 +19,14 @@ class NotiGatewayService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var extractor: NotificationExtractor
     private lateinit var processor: NotificationProcessor
+
+    /**
+     * Latest pending processing job per notification key. Apps like Telegram repost
+     * the same summary notification several times per second; only the newest update
+     * is worth a full pipeline run, so a superseded job is cancelled before it can
+     * claim a slot in the inference queue.
+     */
+    private val pendingJobs = ConcurrentHashMap<String, Job>()
 
     override fun onCreate() {
         super.onCreate()
@@ -31,37 +41,80 @@ class NotiGatewayService : NotificationListenerService() {
                 canceller = NotificationCanceller { key -> cancelNotification(key) }
             )
         )
-        Timber.d("Notification listener created")
+        Timber.i("event=listener_created")
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        Timber.d("Notification listener connected")
+        Timber.i("event=listener_connected")
+    }
+
+    override fun onListenerDisconnected() {
+        Timber.w("event=listener_disconnected")
+        super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName || sbn.isOngoing) {
+        if (sbn.packageName == packageName) {
+            Timber.d("event=notification_skipped reason=self package=%s key=%s", sbn.packageName, sbn.key)
+            return
+        }
+        if (sbn.isOngoing) {
+            Timber.d("event=notification_skipped reason=ongoing package=%s key=%s", sbn.packageName, sbn.key)
+            return
+        }
+        val app = application as NotiClawApp
+        if (!app.ruleRepository.isMonitored(sbn.packageName)) {
+            Timber.d(
+                "event=notification_skipped reason=unmonitored package=%s key=%s",
+                sbn.packageName,
+                sbn.key
+            )
             return
         }
 
         val notification = runCatching {
             extractor.extract(sbn)
         }.onFailure {
-            Timber.w(it, "Notification extraction failed; source notification was kept")
+            Timber.e(
+                it,
+                "event=notification_extraction_failed package=%s key=%s postedAt=%d",
+                sbn.packageName,
+                sbn.key,
+                sbn.postTime
+            )
         }.getOrNull() ?: return
 
-        serviceScope.launch {
+        val job = serviceScope.launch {
             runCatching {
                 processor.process(notification)
             }.onFailure {
-                Timber.e(it, "Notification processing failed; source notification was kept")
+                Timber.e(
+                    it,
+                    "event=notification_processing_failed package=%s key=%s postedAt=%d",
+                    notification.packageName,
+                    notification.key,
+                    notification.postedAt
+                )
             }
+        }
+        pendingJobs.put(notification.key, job)?.let { superseded ->
+            superseded.cancel()
+            Timber.d(
+                "event=notification_coalesced package=%s key=%s",
+                notification.packageName,
+                notification.key
+            )
+        }
+        job.invokeOnCompletion {
+            pendingJobs.remove(notification.key, job)
         }
     }
 
     override fun onDestroy() {
+        pendingJobs.clear()
         serviceScope.cancel()
-        Timber.d("Notification listener destroyed")
+        Timber.i("event=listener_destroyed")
         super.onDestroy()
     }
 }

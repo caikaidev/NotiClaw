@@ -35,16 +35,21 @@ class DecisionMerger(
         val result = modelResult?.getOrNull()
         if (result == null) {
             val failure = modelResult?.exceptionOrNull()?.message
-            return defaultKeep(failure ?: "Local model is unavailable.")
+            return defaultKeep(failure ?: "Model is unavailable.")
         }
-        if (result.source != DecisionSource.LOCAL_MODEL) {
+        if (result.source != DecisionSource.LOCAL_MODEL &&
+            result.source != DecisionSource.REMOTE_MODEL
+        ) {
             return defaultKeep("Analyzer returned an invalid decision source.")
         }
         if (!result.confidence.isFinite() || result.confidence !in 0f..1f) {
-            return defaultKeep("Local model returned invalid confidence.")
+            return defaultKeep("Model returned invalid confidence.")
         }
         if (result.confidence < minimumModelConfidence) {
-            return defaultKeep("Local model confidence is below the safety threshold.")
+            return defaultKeep(
+                "Model confidence is below the safety threshold.",
+                modelConfidence = result.confidence
+            )
         }
 
         return buildDecision(
@@ -78,10 +83,20 @@ class DecisionMerger(
         )
     }
 
-    private fun defaultKeep(reason: String): NotificationDecision = NotificationDecision(
+    fun analysisDisabled(): NotificationDecision =
+        defaultKeep("The source app is not selected for monitoring.")
+
+    fun noSemanticRuleConfigured(): NotificationDecision = defaultKeep(
+        "No semantic rule is configured for the source app; model analysis was skipped."
+    )
+
+    private fun defaultKeep(
+        reason: String,
+        modelConfidence: Float? = null
+    ): NotificationDecision = NotificationDecision(
         priority = Priority.NORMAL,
         summary = null,
-        confidence = 1f,
+        confidence = modelConfidence ?: 1f,
         reason = "Kept by fail-open policy.",
         source = DecisionSource.DEFAULT,
         action = ActionDirective.KEEP,

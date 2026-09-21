@@ -9,6 +9,7 @@ enum class Priority {
 enum class DecisionSource {
     HARD_RULE,
     LOCAL_MODEL,
+    REMOTE_MODEL,
     DEFAULT
 }
 
@@ -33,5 +34,6 @@ data class NotificationDecision(
     val reason: String,
     val source: DecisionSource,
     val action: ActionDirective,
-    val fallbackReason: String? = null
+    val fallbackReason: String? = null,
+    val modelDurationMillis: Long? = null
 )
