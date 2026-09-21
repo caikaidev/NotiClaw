@@ -28,7 +28,7 @@ android {
         create("dev") {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"dev\"")
-            buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
+            buildConfigField("boolean", "REMOTE_AI_ENABLED", "true")
             buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
         }
         create("oss") {

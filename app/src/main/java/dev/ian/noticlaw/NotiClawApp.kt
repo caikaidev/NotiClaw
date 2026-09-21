@@ -5,6 +5,10 @@ import dev.ian.noticlaw.ai.local.InferenceScheduler
 import dev.ian.noticlaw.ai.local.AndroidLiteRtEngine
 import dev.ian.noticlaw.ai.local.LiteRtNotificationAnalyzer
 import dev.ian.noticlaw.ai.local.ModelManager
+import dev.ian.noticlaw.ai.remote.HttpChatCompletionTransport
+import dev.ian.noticlaw.ai.remote.RemoteAiConfigStore
+import dev.ian.noticlaw.ai.remote.RemoteChatAnalyzer
+import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.diagnostics.DiagnosticFileTree
 import dev.ian.noticlaw.domain.analyzer.DecisionMerger
@@ -37,6 +41,12 @@ class NotiClawApp : Application() {
         private set
     lateinit var localModelEngine: AndroidLiteRtEngine
         private set
+    lateinit var remoteAiConfigStore: RemoteAiConfigStore
+        private set
+    lateinit var remoteTransport: HttpChatCompletionTransport
+        private set
+    lateinit var routingAnalyzer: RoutingAnalyzer
+        private set
     lateinit var entitlementProvider: EntitlementProvider
         private set
 
@@ -66,16 +76,27 @@ class NotiClawApp : Application() {
         entitlementProvider = FreeEntitlementProvider()
         ruleRepository = RuleRepository(this)
         ruleProvider = ruleRepository
+        remoteAiConfigStore = RemoteAiConfigStore(this)
+        remoteTransport = HttpChatCompletionTransport()
+        routingAnalyzer = RoutingAnalyzer(
+            remoteConfig = remoteAiConfigStore.config,
+            remoteAnalyzer = RemoteChatAnalyzer(remoteAiConfigStore.config, remoteTransport),
+            localAnalyzer = LiteRtNotificationAnalyzer(localModelEngine)
+        )
         decisionPipeline = NotificationDecisionPipeline(
             ruleEngine = FastRuleEngine(),
-            analyzer = LiteRtNotificationAnalyzer(localModelEngine),
+            analyzer = routingAnalyzer,
             scheduler = InferenceScheduler(
                 queueTimeoutMillis = InferenceScheduler.QUEUE_TIMEOUT_MILLIS,
                 inferenceTimeoutMillis = InferenceScheduler.BUSINESS_TIMEOUT_MILLIS
             ),
             merger = DecisionMerger(),
             onInferenceTimeout = {
-                localModelEngine.markInferenceTimedOut()
+                // Only the local engine needs a reset after a stuck native call;
+                // a remote timeout has no engine state to recover.
+                if (!routingAnalyzer.isRemoteActive) {
+                    localModelEngine.markInferenceTimedOut()
+                }
             }
         )
         Timber.i(

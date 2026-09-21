@@ -7,6 +7,8 @@ import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.ai.local.ModelBackendStatus
 import dev.ian.noticlaw.ai.local.ModelHealthCheckResult
 import dev.ian.noticlaw.ai.local.ModelHealthChecker
+import dev.ian.noticlaw.ai.remote.ChatCompletionRequest
+import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.data.local.PackageStat
 import dev.ian.noticlaw.domain.rules.RuleConfiguration
 import kotlinx.coroutines.CancellationException
@@ -53,9 +55,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val appCatalog = MutableStateFlow(AppCatalogState())
     private val modelHealthChecker = ModelHealthChecker(app.localModelEngine)
     private val _modelTestState = MutableStateFlow<ModelTestState>(ModelTestState.Idle)
+    private val _remoteTestState = MutableStateFlow<RemoteTestState>(RemoteTestState.Idle)
 
     val modelBackendStatus: StateFlow<ModelBackendStatus> = app.localModelEngine.backendStatus
     val modelTestState: StateFlow<ModelTestState> = _modelTestState.asStateFlow()
+    val remoteAiConfig: StateFlow<RemoteAiConfig> = app.remoteAiConfigStore.config
+    val remoteTestState: StateFlow<RemoteTestState> = _remoteTestState.asStateFlow()
     val ruleSettings: StateFlow<RuleSettingsUiState> = combine(
         app.database.rawNotificationDao().getPackageStats(),
         repository.configuration,
@@ -143,6 +148,60 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun saveRemoteAiConfig(config: RemoteAiConfig) {
+        val previous = app.remoteAiConfigStore.config.value
+        app.remoteAiConfigStore.save(config)
+        if (previous.enabled != config.enabled) {
+            Timber.i("event=remote_ai_toggled enabled=%s", config.enabled)
+        }
+    }
+
+    fun testRemoteModel() {
+        if (_remoteTestState.value is RemoteTestState.Running) {
+            return
+        }
+        val config = app.remoteAiConfigStore.config.value
+        if (!config.isUsable) {
+            _remoteTestState.value = RemoteTestState.Failure("incomplete configuration")
+            return
+        }
+        viewModelScope.launch {
+            _remoteTestState.value = RemoteTestState.Running
+            Timber.i("event=remote_model_test_started model=%s", config.model)
+            val startedAt = System.nanoTime()
+            try {
+                val reply = app.remoteTransport.complete(
+                    ChatCompletionRequest(
+                        endpoint = config.chatCompletionsUrl,
+                        apiKey = config.apiKey,
+                        model = config.model,
+                        prompt = REMOTE_TEST_PROMPT,
+                        maxOutputTokens = REMOTE_TEST_MAX_TOKENS
+                    )
+                )
+                val durationMillis = (System.nanoTime() - startedAt) / NANOS_PER_MILLISECOND
+                Timber.i("event=remote_model_test_completed durationMs=%d", durationMillis)
+                _remoteTestState.value = RemoteTestState.Success(
+                    durationMillis = durationMillis,
+                    replyPreview = reply.replace('\n', ' ').take(MAX_REPLY_PREVIEW_CHARS)
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                Timber.w(failure, "event=remote_model_test_failed")
+                _remoteTestState.value = RemoteTestState.Failure(
+                    failure.message ?: failure.javaClass.simpleName
+                )
+            }
+        }
+    }
+
+    fun resetRemoteTest() {
+        if (_remoteTestState.value !is RemoteTestState.Running) {
+            _remoteTestState.value = RemoteTestState.Idle
+        }
+    }
+
     fun loadLaunchableApps() {
         if (appCatalog.value.loading) {
             return
@@ -165,6 +224,21 @@ sealed interface ModelTestState {
     data class Success(val result: ModelHealthCheckResult) : ModelTestState
     data class Failure(val reason: String) : ModelTestState
 }
+
+sealed interface RemoteTestState {
+    data object Idle : RemoteTestState
+    data object Running : RemoteTestState
+    data class Success(
+        val durationMillis: Long,
+        val replyPreview: String
+    ) : RemoteTestState
+    data class Failure(val reason: String) : RemoteTestState
+}
+
+private const val NANOS_PER_MILLISECOND = 1_000_000L
+private const val MAX_REPLY_PREVIEW_CHARS = 120
+private const val REMOTE_TEST_MAX_TOKENS = 16
+private const val REMOTE_TEST_PROMPT = "Reply with the single word: OK"
 
 internal fun buildAppRuleStates(
     launchableApps: List<LaunchableApp>,

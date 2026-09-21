@@ -15,13 +15,15 @@ data class DataEgressRequest(
     val userInitiated: Boolean
 )
 
-class DataEgressPolicy {
+class DataEgressPolicy(
+    private val remoteNetworkAllowed: Boolean = false
+) {
     fun isAllowed(request: DataEgressRequest): Boolean = when (request.target) {
         DataEgressTarget.LOCAL_DATABASE,
         DataEgressTarget.LOCAL_MODEL -> true
         DataEgressTarget.BROWSER,
         DataEgressTarget.SHARE_INTENT,
         DataEgressTarget.EXPORTED_SERVICE -> request.userInitiated
-        DataEgressTarget.NETWORK -> false
+        DataEgressTarget.NETWORK -> remoteNetworkAllowed
     }
 }

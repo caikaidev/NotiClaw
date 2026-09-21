@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Reserved for explicit development benchmarks. OSS and Play do not include this. -->
+
+    <!-- Dev-only: enables the user-configured remote model endpoint.
+         oss/play builds do not declare INTERNET, so notification content
+         physically cannot leave the device there. -->
     <uses-permission android:name="android.permission.INTERNET" />
 </manifest>

@@ -21,6 +21,32 @@ class DataEgressPolicyTest {
     }
 
     @Test
+    fun networkEgressIsDeniedByDefaultEvenForDevFlagOff() {
+        assertFalse(
+            DataEgressPolicy(remoteNetworkAllowed = false).isAllowed(
+                DataEgressRequest(
+                    target = DataEgressTarget.NETWORK,
+                    containsNotificationContent = true,
+                    userInitiated = false
+                )
+            )
+        )
+    }
+
+    @Test
+    fun networkEgressIsAllowedWhenRemoteAiEnabled() {
+        assertTrue(
+            DataEgressPolicy(remoteNetworkAllowed = true).isAllowed(
+                DataEgressRequest(
+                    target = DataEgressTarget.NETWORK,
+                    containsNotificationContent = true,
+                    userInitiated = false
+                )
+            )
+        )
+    }
+
+    @Test
     fun localModelIsAllowed() {
         assertTrue(
             policy.isAllowed(

@@ -48,16 +48,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.graphics.drawable.toBitmap
+import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.privacy.PrivacyStatus
 import dev.ian.noticlaw.NotiClawApp
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +88,8 @@ fun SettingsScreen(
     val ruleSettings by viewModel.ruleSettings.collectAsState()
     val modelBackendStatus by viewModel.modelBackendStatus.collectAsState()
     val modelTestState by viewModel.modelTestState.collectAsState()
+    val remoteAiConfig by viewModel.remoteAiConfig.collectAsState()
+    val remoteTestState by viewModel.remoteTestState.collectAsState()
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -163,7 +169,9 @@ fun SettingsScreen(
             )
             StatusCard(
                 label = stringResource(R.string.status_model),
-                value = if (privacyStatus.modelMode == "LOCAL") {
+                value = if (RoutingAnalyzer.isRemoteActive(remoteAiConfig)) {
+                    stringResource(R.string.status_model_cloud)
+                } else if (privacyStatus.modelMode == "LOCAL") {
                     stringResource(R.string.status_model_local)
                 } else {
                     privacyStatus.modelMode
@@ -343,6 +351,146 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
+                }
+            }
+
+            if (BuildConfig.REMOTE_AI_ENABLED) {
+                var baseUrlInput by remember { mutableStateOf(remoteAiConfig.baseUrl) }
+                var apiKeyInput by remember { mutableStateOf(remoteAiConfig.apiKey) }
+                var modelInput by remember { mutableStateOf(remoteAiConfig.model) }
+                var remoteSavedMessage by remember { mutableStateOf<String?>(null) }
+
+                Text(
+                    text = stringResource(R.string.remote_ai_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = stringResource(R.string.remote_ai_disclosure),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.remote_ai_enable))
+                    Switch(
+                        checked = remoteAiConfig.enabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.saveRemoteAiConfig(
+                                remoteAiConfig.copy(enabled = enabled)
+                            )
+                        }
+                    )
+                }
+                OutlinedTextField(
+                    value = baseUrlInput,
+                    onValueChange = {
+                        baseUrlInput = it
+                        remoteSavedMessage = null
+                    },
+                    label = { Text(stringResource(R.string.remote_ai_base_url_label)) },
+                    placeholder = { Text(stringResource(R.string.remote_ai_base_url_placeholder)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = {
+                        apiKeyInput = it
+                        remoteSavedMessage = null
+                    },
+                    label = { Text(stringResource(R.string.remote_ai_api_key_label)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = stringResource(R.string.remote_ai_key_storage_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = modelInput,
+                    onValueChange = {
+                        modelInput = it
+                        remoteSavedMessage = null
+                    },
+                    label = { Text(stringResource(R.string.remote_ai_model_label)) },
+                    placeholder = { Text(stringResource(R.string.remote_ai_model_placeholder)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        viewModel.saveRemoteAiConfig(
+                            remoteAiConfig.copy(
+                                baseUrl = baseUrlInput,
+                                apiKey = apiKeyInput,
+                                model = modelInput
+                            )
+                        )
+                        viewModel.resetRemoteTest()
+                        remoteSavedMessage = context.getString(R.string.remote_ai_saved)
+                    },
+                    enabled = remoteTestState !is RemoteTestState.Running,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.remote_ai_save))
+                }
+                remoteSavedMessage?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                OutlinedButton(
+                    onClick = viewModel::testRemoteModel,
+                    enabled = remoteAiConfig.isUsable &&
+                        remoteTestState !is RemoteTestState.Running,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (remoteTestState is RemoteTestState.Running) {
+                            stringResource(R.string.remote_ai_testing)
+                        } else {
+                            stringResource(R.string.remote_ai_test)
+                        }
+                    )
+                }
+                when (val state = remoteTestState) {
+                    RemoteTestState.Idle -> Unit
+                    RemoteTestState.Running -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                            Text(
+                                text = stringResource(R.string.remote_ai_testing),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    is RemoteTestState.Success -> {
+                        Text(
+                            text = stringResource(
+                                R.string.remote_ai_test_success,
+                                formatDuration(state.durationMillis),
+                                state.replyPreview
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    is RemoteTestState.Failure -> {
+                        Text(
+                            text = stringResource(R.string.remote_ai_test_failed, state.reason),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
 
