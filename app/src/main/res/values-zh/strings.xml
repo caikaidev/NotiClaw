@@ -86,6 +86,10 @@
     <string name="audit_observation_action">观察状态：%1$s • 操作：%2$s</string>
     <string name="audit_ai_skipped">已跳过 AI 分析：%1$s</string>
     <string name="action_keep">KEEP</string>
+    <string name="export_support_bundle">导出</string>
+    <string name="exporting_support_bundle">正在导出…</string>
+    <string name="support_bundle_exported">支持包已导出。</string>
+    <string name="support_bundle_export_failed">导出失败：%1$s</string>
 
     <!-- 通知渠道 -->
     <string name="notification_channel_name">NotiClaw 重要提醒</string>

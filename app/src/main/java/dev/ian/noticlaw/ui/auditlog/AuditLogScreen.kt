@@ -1,5 +1,7 @@
 package dev.ian.noticlaw.ui.auditlog
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +20,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.data.local.AuditLogEntity
 import java.text.SimpleDateFormat
@@ -45,8 +53,32 @@ fun AuditLogScreen(
     viewModel: AuditLogViewModel = viewModel()
 ) {
     val logs by viewModel.logs.collectAsState(initial = emptyList())
+    val exportState by viewModel.exportState.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { destination ->
+        destination?.let(viewModel::exportSupportBundle)
+    }
+    val exportMessage = when (val state = exportState) {
+        SupportBundleExportState.Idle,
+        SupportBundleExportState.Exporting -> null
+        is SupportBundleExportState.Success -> stringResource(R.string.support_bundle_exported)
+        is SupportBundleExportState.Failure -> stringResource(
+            R.string.support_bundle_export_failed,
+            state.reason
+        )
+    }
+
+    LaunchedEffect(exportMessage) {
+        if (exportMessage != null) {
+            snackbarHostState.showSnackbar(exportMessage)
+            viewModel.consumeExportResult()
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.audit_log_title)) },
@@ -60,6 +92,24 @@ fun AuditLogScreen(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back)
                         )
+                    }
+                },
+                actions = {
+                    if (BuildConfig.DISTRIBUTION == "dev") {
+                        TextButton(
+                            onClick = {
+                                exportLauncher.launch(viewModel.suggestedBundleName())
+                            },
+                            enabled = exportState !is SupportBundleExportState.Exporting
+                        ) {
+                            Text(
+                                if (exportState is SupportBundleExportState.Exporting) {
+                                    stringResource(R.string.exporting_support_bundle)
+                                } else {
+                                    stringResource(R.string.export_support_bundle)
+                                }
+                            )
+                        }
                     }
                 }
             )

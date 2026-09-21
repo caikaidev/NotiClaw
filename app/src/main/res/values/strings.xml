@@ -86,6 +86,10 @@
     <string name="audit_observation_action">Observation: %1$s • Action: %2$s</string>
     <string name="audit_ai_skipped">AI skipped: %1$s</string>
     <string name="action_keep">KEEP</string>
+    <string name="export_support_bundle">Export</string>
+    <string name="exporting_support_bundle">Exporting…</string>
+    <string name="support_bundle_exported">Support bundle exported.</string>
+    <string name="support_bundle_export_failed">Export failed: %1$s</string>
 
     <!-- Action Engine / System Notifications -->
     <string name="notification_channel_name">NotiClaw Important Alerts</string>

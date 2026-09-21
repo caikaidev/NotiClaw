@@ -6,6 +6,7 @@ import dev.ian.noticlaw.ai.local.AndroidLiteRtEngine
 import dev.ian.noticlaw.ai.local.LiteRtNotificationAnalyzer
 import dev.ian.noticlaw.ai.local.ModelManager
 import dev.ian.noticlaw.data.local.NotiClawDatabase
+import dev.ian.noticlaw.diagnostics.DiagnosticFileTree
 import dev.ian.noticlaw.domain.analyzer.DecisionMerger
 import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
 import dev.ian.noticlaw.domain.rules.FastRuleEngine
@@ -45,6 +46,19 @@ class NotiClawApp : Application() {
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
+        if (BuildConfig.DISTRIBUTION == "dev") {
+            Timber.plant(DiagnosticFileTree(this))
+            Thread.getDefaultUncaughtExceptionHandler()?.let { existingHandler ->
+                Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                    Timber.e(
+                        throwable,
+                        "event=uncaught_exception thread=%s",
+                        thread.name
+                    )
+                    existingHandler.uncaughtException(thread, throwable)
+                }
+            }
+        }
 
         database = NotiClawDatabase.getInstance(this)
         modelManager = ModelManager(this)
@@ -64,7 +78,14 @@ class NotiClawApp : Application() {
                 localModelEngine.markInferenceTimedOut()
             }
         )
-        Timber.i("NotiClaw started with local-only notification pipeline")
+        Timber.i(
+            "event=app_started version=%s(%d) distribution=%s debug=%s sdk=%d",
+            BuildConfig.VERSION_NAME,
+            BuildConfig.VERSION_CODE,
+            BuildConfig.DISTRIBUTION,
+            BuildConfig.DEBUG,
+            android.os.Build.VERSION.SDK_INT
+        )
     }
 
     override fun onTrimMemory(level: Int) {
