@@ -1,8 +1,10 @@
 package dev.ian.noticlaw.ui.home
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -27,24 +29,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import android.content.Intent
-import android.provider.Settings
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.ui.utils.PermissionUtils
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,7 +57,11 @@ fun HomeScreen(
     val totalCount by viewModel.totalCount.collectAsState(initial = 0)
     val noiseCount by viewModel.noiseCount.collectAsState(initial = 0)
     val context = LocalContext.current
-    var canPostNotifications by remember {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasNotificationPermission by remember(context) {
+        mutableStateOf(PermissionUtils.isNotificationListenerEnabled(context))
+    }
+    var canPostNotifications by remember(context) {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(
@@ -65,6 +69,28 @@ fun HomeScreen(
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
         )
+    }
+    fun refreshPermissions() {
+        hasNotificationPermission = PermissionUtils.isNotificationListenerEnabled(context)
+        canPostNotifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    LaunchedEffect(lifecycleOwner, context) {
+        lifecycleOwner.lifecycle.currentStateFlow.collect { state ->
+            if (state == Lifecycle.State.RESUMED) {
+                refreshPermissions()
+            }
+        }
+    }
+
+    val notificationAccessLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshPermissions()
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -98,19 +124,6 @@ fun HomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            val context = LocalContext.current
-            var hasNotificationPermission by remember { mutableStateOf(PermissionUtils.isNotificationListenerEnabled(context)) }
-            val lifecycleOwner = LocalLifecycleOwner.current
-
-            // Re-check permission when the app resumes (e.g., user returns from settings)
-            LaunchedEffect(lifecycleOwner) {
-                lifecycleOwner.lifecycle.currentStateFlow.collect { state ->
-                    if (state == Lifecycle.State.RESUMED) {
-                        hasNotificationPermission = PermissionUtils.isNotificationListenerEnabled(context)
-                    }
-                }
-            }
-
             if (!hasNotificationPermission) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -134,8 +147,9 @@ fun HomeScreen(
                         )
                         FilledTonalButton(
                             onClick = {
-                                val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                                context.startActivity(intent)
+                                notificationAccessLauncher.launch(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                )
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
