@@ -1,3 +1,5 @@
+import java.util.Properties
+
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -6,6 +8,18 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+// Release signing credentials live in local.properties (gitignored):
+//   noticlaw.release.storeFile / storePassword / keyAlias / keyPassword
+// When absent, release builds stay unsigned; debug builds always use the
+// automatic debug keystore.
+val signingProperties = Properties().apply {
+    val propertiesFile = rootProject.file("local.properties")
+    if (propertiesFile.exists()) {
+        propertiesFile.inputStream().use { load(it) }
+    }
+}
+val releaseStoreFilePath: String? = signingProperties.getProperty("noticlaw.release.storeFile")
 
 android {
     namespace = "dev.ian.noticlaw"
@@ -45,6 +59,17 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseStoreFilePath != null) {
+            create("noticlawRelease") {
+                storeFile = file(releaseStoreFilePath)
+                storePassword = signingProperties.getProperty("noticlaw.release.storePassword")
+                keyAlias = signingProperties.getProperty("noticlaw.release.keyAlias")
+                keyPassword = signingProperties.getProperty("noticlaw.release.keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -52,6 +77,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Applies to every flavor's release variant; flavors do not override
+            // signing configs, so dev/oss/play releases all share one identity.
+            if (releaseStoreFilePath != null) {
+                signingConfig = signingConfigs.getByName("noticlawRelease")
+            }
         }
     }
     compileOptions {
