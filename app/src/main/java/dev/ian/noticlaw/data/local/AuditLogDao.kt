@@ -11,6 +11,12 @@ interface AuditLogDao {
     @Insert
     suspend fun insert(log: AuditLogEntity): Long
 
+    @Query("SELECT forwardDetail FROM audit_log WHERE id = :id")
+    suspend fun getForwardDetail(id: Long): String?
+
+    @Query("UPDATE audit_log SET forwardStatus = :status, forwardDetail = :detail WHERE id = :id")
+    suspend fun updateForward(id: Long, status: String?, detail: String?)
+
     @Query("SELECT * FROM audit_log ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
     suspend fun getPage(limit: Int, offset: Int): List<AuditLogEntity>
 

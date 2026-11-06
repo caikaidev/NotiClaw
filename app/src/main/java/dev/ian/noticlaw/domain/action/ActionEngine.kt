@@ -47,6 +47,9 @@ class ActionEngine(
                 )
                 ActionDirective.RE_NOTIFY
             }
+            // The forward itself is queued by the processor once the audit row exists;
+            // the source notification is deliberately left in place.
+            ActionDirective.FORWARD -> ActionDirective.FORWARD
             ActionDirective.DISMISS -> {
                 if (notification.eligibility.mayAutoDismiss) {
                     canceller.cancel(notification.key)

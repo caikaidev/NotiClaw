@@ -12,6 +12,14 @@ import dev.ian.noticlaw.ai.remote.ChatCompletionRequest
 import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.data.local.PackageStat
 import dev.ian.noticlaw.domain.rules.RuleConfiguration
+import dev.ian.noticlaw.forward.ForwardConfig
+import dev.ian.noticlaw.forward.ForwardMessage
+import dev.ian.noticlaw.forward.ForwardSendResult
+import dev.ian.noticlaw.forward.ForwardSource
+import dev.ian.noticlaw.forward.ForwardTargetType
+import dev.ian.noticlaw.privacy.DataEgressPolicy
+import dev.ian.noticlaw.privacy.DataEgressRequest
+import dev.ian.noticlaw.privacy.DataEgressTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -64,6 +72,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val modelTestState: StateFlow<ModelTestState> = _modelTestState.asStateFlow()
     val remoteAiConfig: StateFlow<RemoteAiConfig> = app.remoteAiConfigStore.config
     val remoteTestState: StateFlow<RemoteTestState> = _remoteTestState.asStateFlow()
+    private val _forwardTestState = MutableStateFlow<ForwardTestState>(ForwardTestState.Idle)
+    val forwardConfig: StateFlow<ForwardConfig> = app.forwardConfigStore.config
+    val forwardTestState: StateFlow<ForwardTestState> = _forwardTestState.asStateFlow()
     val ruleSettings: StateFlow<RuleSettingsUiState> = combine(
         app.database.rawNotificationDao().getPackageStats(),
         repository.configuration,
@@ -212,6 +223,57 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** Returns false when the secrets could not be encrypted and nothing was saved. */
+    fun saveForwardConfig(config: ForwardConfig): Boolean {
+        val previous = app.forwardConfigStore.config.value
+        val saved = app.forwardConfigStore.save(config)
+        if (saved && previous.enabled != config.enabled) {
+            Timber.i("event=forwarding_toggled enabled=%s", config.enabled)
+        }
+        return saved
+    }
+
+    fun testForward(type: ForwardTargetType) {
+        if (_forwardTestState.value is ForwardTestState.Running) {
+            return
+        }
+        val target = app.forwardConfigStore.config.value.targetFor(type)
+        if (target == null) {
+            _forwardTestState.value = ForwardTestState.Failure(type, "not configured")
+            return
+        }
+        // The probe carries no notification content, so this passes before opt-in.
+        val allowed = DataEgressPolicy().isAllowed(
+            DataEgressRequest(
+                target = DataEgressTarget.FORWARD,
+                containsNotificationContent = false,
+                userInitiated = true
+            )
+        )
+        if (!allowed) {
+            return
+        }
+        viewModelScope.launch {
+            _forwardTestState.value = ForwardTestState.Running(type)
+            val message = ForwardMessage(
+                title = "NotiClaw",
+                body = "Test push from NotiClaw",
+                sender = "NotiClaw",
+                packageName = app.packageName,
+                appName = "NotiClaw",
+                timestamp = System.currentTimeMillis(),
+                source = ForwardSource.TEST
+            )
+            val result = app.forwardSender.send(target.buildRequest(message))
+            Timber.i("event=forward_test_completed target=%s success=%s", type, result is ForwardSendResult.Success)
+            _forwardTestState.value = when (result) {
+                ForwardSendResult.Success -> ForwardTestState.Success(type)
+                is ForwardSendResult.Retryable -> ForwardTestState.Failure(type, result.reason)
+                is ForwardSendResult.Permanent -> ForwardTestState.Failure(type, result.reason)
+            }
+        }
+    }
+
     fun loadLaunchableApps() {
         if (appCatalog.value.loading) {
             return
@@ -243,6 +305,13 @@ sealed interface RemoteTestState {
         val replyPreview: String
     ) : RemoteTestState
     data class Failure(val reason: String) : RemoteTestState
+}
+
+sealed interface ForwardTestState {
+    data object Idle : ForwardTestState
+    data class Running(val target: ForwardTargetType) : ForwardTestState
+    data class Success(val target: ForwardTargetType) : ForwardTestState
+    data class Failure(val target: ForwardTargetType, val reason: String) : ForwardTestState
 }
 
 private const val NANOS_PER_MILLISECOND = 1_000_000L

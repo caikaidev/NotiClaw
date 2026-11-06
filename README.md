@@ -10,8 +10,9 @@ NotiClaw reads the notification information exposed by Android, applies user
 rules first, and uses an imported on-device model for ambiguous cases. It keeps
 the original notification whenever content or model output is not reliable.
 
-The OSS and Play variants do not request `android.permission.INTERNET`, do not
-use remote AI, and do not include telemetry.
+All variants declare `android.permission.INTERNET`, used only by the optional,
+off-by-default conditional forwarding feature (see below). The OSS and Play
+variants do not use remote AI and no variant includes telemetry.
 
 ## Current status
 
@@ -23,7 +24,8 @@ use remote AI, and do not include telemetry.
 | Local AI pipeline | Prototype implemented | LiteRT-LM model import, prompt generation, serialized inference, structured response parsing and timeout fallback |
 | Safety controls | Implemented | Rules run before AI, low-quality observations fail open, model failures keep the source notification, model auto-dismiss is disabled |
 | Notification actions | Partial | Keep and high-priority re-notify are wired; automatic model-driven dismissal is intentionally disabled |
-| Privacy variants | Implemented | `oss` and `play` omit Internet permission; `dev` reserves Internet permission for explicit development benchmarks |
+| Conditional forwarding | Implemented | Rule-based forwarding of SMS/notifications to Bark, Webhook or Telegram; off by default, WorkManager retries, per-target audit status |
+| Privacy variants | Implemented | `oss` and `play` have no remote AI; the `dev` variant adds the cloud model and SMS broadcast capture |
 | Distribution | Partial | Build variants and entitlement abstraction exist; Play Billing and release packaging are not implemented |
 | Validation | Partial | OSS unit tests pass; device compatibility, benchmark coverage and end-to-end instrumentation still need work |
 
@@ -95,14 +97,46 @@ Run the public validation checks:
 Only notification content exposed by Android can be analyzed. Hidden, empty,
 media-only, or possibly truncated content is handled conservatively.
 
+## Conditional forwarding
+
+Open **Settings > Conditional forwarding** to forward matching messages to Bark,
+a generic Webhook (JSON `POST`) or a Telegram bot. It is off by default and the
+first activation shows a risk disclosure.
+
+- Rule conditions (all optional, ANDed): source app package names, sender regex,
+  keyword regex, built-in categories (verification codes; urgent notices such as
+  expiry, overdue, suspension and security alerts; any category or the keyword
+  regex may match), only while locked / screen off, and a minimum AI priority.
+  Rules apply without a model, so forwarding works even when AI is unavailable.
+- Matching messages keep their original notification; they are never dismissed.
+- Capture comes from the notification list, so the messaging app must be one of
+  the monitored apps. Notifications do not expose the SIM slot, and some systems
+  hide verification-code SMS from notifications. The `dev` variant therefore also
+  listens to the `SMS_RECEIVED` broadcast (`RECEIVE_SMS`, `READ_PHONE_STATE`,
+  granted from Settings) to cover both gaps. A message seen on both paths is
+  forwarded once.
+- Bark keys, webhook URLs and Telegram tokens are stored encrypted with an
+  Android Keystore key and excluded from backups. Server and webhook URLs must
+  use HTTPS.
+- Delivery uses WorkManager with a network constraint and exponential backoff
+  (up to 5 attempts). Results are recorded per target in the audit log.
+
+**Chinese Android ROMs:** turn off the system's "verification code security
+protection" (验证码安全保护) for messages, and set NotiClaw's battery usage to
+"unrestricted" so forwarding keeps running in the background.
+
 ## Privacy and security
 
-- OSS and Play builds have no direct Internet permission.
+- Forwarding is the only feature that sends content off the device (plus the
+  `dev` cloud model). Nothing is sent until you enable forwarding and accept the
+  disclosure; forwarded text is readable by the services you choose.
 - Notification content, rules, models, and audit records stay in app-local
-  storage.
-- NotiClaw does not automatically pass notification content to browsers, share
-  intents, networks, or exported services.
+  storage unless forwarding is enabled.
+- NotiClaw does not pass notification content to browsers, share intents, or
+  exported services.
 - No analytics or crash-upload SDK is configured.
+- While a forward is pending, WorkManager keeps the message text in its local
+  database until the work is pruned.
 - Development builds must not be represented as privacy-hardened releases.
 
 See [SECURITY.md](SECURITY.md) for reporting and security boundaries.

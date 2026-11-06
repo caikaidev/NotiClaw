@@ -1,0 +1,143 @@
+package dev.ian.noticlaw.forward
+
+import dev.ian.noticlaw.domain.analyzer.Priority
+import dev.ian.noticlaw.domain.notification.NormalizedNotification
+import java.security.MessageDigest
+
+enum class ForwardTargetType {
+    BARK,
+    WEBHOOK,
+    TELEGRAM
+}
+
+enum class ForwardSource {
+    NOTIFICATION,
+    SMS_BROADCAST,
+    TEST
+}
+
+/** Built-in content categories, selectable without writing a regex. */
+enum class ForwardPreset(val pattern: Regex) {
+    VERIFICATION_CODE(
+        Regex(
+            "验证码|校验码|动态码|动态密码|确认码|安全码|verification code|security code|" +
+                "one-time|\\botp\\b|passcode|login code",
+            RegexOption.IGNORE_CASE
+        )
+    ),
+    URGENT_NOTICE(
+        Regex(
+            "过期|到期|失效|欠费|停机|冻结|逾期|异常登录|异地登录|账户安全|被盗|扣款失败|风险|" +
+                "expire|expiring|expired|overdue|suspended|frozen|unusual (sign-in|login)|" +
+                "security alert|payment (failed|due)",
+            RegexOption.IGNORE_CASE
+        )
+    )
+}
+
+/**
+ * Conditions are ANDed, except content: when [presets] or [keywordPattern] is set,
+ * the text must match any selected preset or the keyword regex; a blank / empty condition does not restrict. A rule
+ * without targets never matches.
+ */
+data class ForwardRule(
+    val packages: Set<String> = emptySet(),
+    val senderPattern: String = "",
+    val keywordPattern: String = "",
+    val presets: Set<ForwardPreset> = emptySet(),
+    val onlyWhenLockedOrScreenOff: Boolean = false,
+    /**
+     * With [onlyWhenLockedOrScreenOff], wait this long and send only if the user
+     * still has not unlocked the phone or acted on the notification.
+     */
+    val confirmDelaySeconds: Int = DEFAULT_CONFIRM_DELAY_SECONDS,
+    /** With [onlyWhenLockedOrScreenOff], require the phone to have been away this long. */
+    val minAwayMinutes: Int = 0,
+    /** Forward only decisions at or above this priority; null ignores the AI decision. */
+    val minPriority: Priority? = null,
+    val targets: Set<ForwardTargetType> = emptySet()
+) {
+    val confirmDelayMillis: Long
+        get() = if (onlyWhenLockedOrScreenOff) confirmDelaySeconds.coerceAtLeast(0) * 1_000L else 0L
+
+    val minAwayMillis: Long
+        get() = if (onlyWhenLockedOrScreenOff) minAwayMinutes.coerceAtLeast(0) * 60_000L else 0L
+
+    /** The first invalid regex, or null when both patterns compile. */
+    fun invalidPattern(): String? = listOf(senderPattern, keywordPattern)
+        .firstOrNull { it.isNotBlank() && compilePattern(it) == null }
+}
+
+const val DEFAULT_CONFIRM_DELAY_SECONDS = 10
+
+internal fun compilePattern(pattern: String): Regex? =
+    runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+
+data class ForwardMessage(
+    val title: String?,
+    val body: String,
+    val sender: String?,
+    val packageName: String,
+    val appName: String?,
+    val timestamp: Long,
+    val simSlot: Int? = null,
+    val source: ForwardSource = ForwardSource.NOTIFICATION,
+    val notificationKey: String? = null
+) {
+    /**
+     * Hash of the message text only, so the notification and SMS-broadcast paths
+     * of the same message collapse to one signature.
+     */
+    val contentHash: String
+        get() = sha256Hex(body.trim().replace(WHITESPACE, " "))
+
+    companion object {
+        private val WHITESPACE = Regex("\\s+")
+
+        fun from(notification: NormalizedNotification): ForwardMessage {
+            val latest = notification.messages.lastOrNull { !it.text.isNullOrBlank() }
+            val body = latest?.text
+                ?: notification.bigText?.takeIf(String::isNotBlank)
+                ?: notification.body?.takeIf(String::isNotBlank)
+                ?: notification.textLines.filter(String::isNotBlank).joinToString("\n")
+                    .takeIf(String::isNotBlank)
+                ?: notification.displayContent()
+            return ForwardMessage(
+                title = notification.displayTitle(),
+                body = body,
+                sender = latest?.sender ?: notification.displayTitle(),
+                packageName = notification.packageName,
+                appName = notification.appName,
+                timestamp = notification.postedAt,
+                simSlot = notification.simSlot,
+                notificationKey = notification.key,
+                source = if (notification.packageName == SmsNotifications.PACKAGE_NAME) {
+                    ForwardSource.SMS_BROADCAST
+                } else {
+                    ForwardSource.NOTIFICATION
+                }
+            )
+        }
+
+        private fun sha256Hex(text: String): String =
+            MessageDigest.getInstance("SHA-256")
+                .digest(text.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+                .take(32)
+    }
+}
+
+/** Human-readable heading shared by the chat-style targets. */
+internal fun ForwardMessage.heading(): String {
+    val from = sender?.takeIf(String::isNotBlank) ?: appName ?: packageName
+    return simSlot?.let { "$from (SIM ${it + 1})" } ?: from
+}
+
+data class ForwardPlan(
+    val message: ForwardMessage,
+    val targets: List<ForwardTargetType>,
+    val delayMillis: Long = 0L
+)
+
+internal fun ForwardRule.matchesPriority(priority: Priority): Boolean =
+    minPriority == null || priority.ordinal <= minPriority.ordinal

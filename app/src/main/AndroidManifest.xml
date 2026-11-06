@@ -3,6 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Only used by user-enabled conditional forwarding (Bark / Webhook / Telegram)
+         and the optional cloud model in dev builds. Nothing is sent until the user
+         turns forwarding on and acknowledges the risk. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
         <intent>

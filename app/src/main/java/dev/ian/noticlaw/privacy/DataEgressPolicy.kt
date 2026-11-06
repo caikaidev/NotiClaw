@@ -6,7 +6,8 @@ enum class DataEgressTarget {
     BROWSER,
     SHARE_INTENT,
     EXPORTED_SERVICE,
-    NETWORK
+    NETWORK,
+    FORWARD
 }
 
 data class DataEgressRequest(
@@ -16,7 +17,8 @@ data class DataEgressRequest(
 )
 
 class DataEgressPolicy(
-    private val remoteNetworkAllowed: Boolean = false
+    private val remoteNetworkAllowed: Boolean = false,
+    private val forwardAllowed: Boolean = false
 ) {
     fun isAllowed(request: DataEgressRequest): Boolean = when (request.target) {
         DataEgressTarget.LOCAL_DATABASE,
@@ -25,5 +27,7 @@ class DataEgressPolicy(
         DataEgressTarget.SHARE_INTENT,
         DataEgressTarget.EXPORTED_SERVICE -> request.userInitiated
         DataEgressTarget.NETWORK -> remoteNetworkAllowed
+        // A test push carries no notification content, so it may precede opt-in.
+        DataEgressTarget.FORWARD -> forwardAllowed || !request.containsNotificationContent
     }
 }

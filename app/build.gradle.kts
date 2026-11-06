@@ -43,18 +43,21 @@ android {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"dev\"")
             buildConfigField("boolean", "REMOTE_AI_ENABLED", "true")
+            buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "true")
             buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
         }
         create("oss") {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"oss\"")
             buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
+            buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "false")
             buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
         }
         create("play") {
             dimension = "distribution"
             buildConfigField("String", "DISTRIBUTION", "\"play\"")
             buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
+            buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "false")
             buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
         }
     }
@@ -127,12 +130,18 @@ dependencies {
     // Navigation Compose
     implementation(libs.navigation.compose)
 
+    // Conditional forwarding
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.okhttp)
+
     // On-device language model runtime
     implementation(libs.litertlm.android)
 
     // Testing
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.org.json)
+    testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

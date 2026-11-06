@@ -10,13 +10,17 @@ import dev.ian.noticlaw.domain.analyzer.ActionDirective
 import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import dev.ian.noticlaw.domain.rules.RuleProvider
+import dev.ian.noticlaw.forward.ForwardAuditState
+import dev.ian.noticlaw.forward.ForwardCoordinator
+import dev.ian.noticlaw.forward.ForwardStatus
 import timber.log.Timber
 
 class NotificationProcessor(
     private val database: NotiClawDatabase,
     private val ruleProvider: RuleProvider,
     private val decisionPipeline: NotificationDecisionPipeline,
-    private val actionExecutor: NotificationActionExecutor
+    private val actionExecutor: NotificationActionExecutor,
+    private val forwardCoordinator: ForwardCoordinator? = null
 ) {
     suspend fun process(notification: NormalizedNotification) {
         val processingStartedAt = System.currentTimeMillis()
@@ -66,8 +70,19 @@ class NotificationProcessor(
             decision.action,
             decision.fallbackReason ?: "none"
         )
+        val forwardPlan = runCatching { forwardCoordinator?.plan(notification, decision) }
+            .onFailure { Timber.w(it, "event=forward_plan_failed key=%s", notification.key) }
+            .getOrNull()
+        // Forwarding keeps the source notification, so it replaces a dismissal.
+        val effectiveDecision = if (
+            forwardPlan != null && decision.action != ActionDirective.RE_NOTIFY
+        ) {
+            decision.copy(action = ActionDirective.FORWARD)
+        } else {
+            decision
+        }
         val actionResult = runCatching {
-            actionExecutor.execute(notification, decision)
+            actionExecutor.execute(notification, effectiveDecision)
         }.onFailure {
             Timber.w(
                 it,
@@ -100,9 +115,31 @@ class NotificationProcessor(
                 processingStartedAt = processingStartedAt,
                 processingDurationMillis = processingDurationMillis,
                 modelDurationMillis = decision.modelDurationMillis,
+                forwardTargets = forwardPlan?.targets?.joinToString(",") { it.name },
+                forwardStatus = forwardPlan?.let { ForwardStatus.PENDING.name },
+                forwardDetail = forwardPlan?.let { ForwardAuditState.initial(it.targets) },
                 timestamp = notification.postedAt
             )
         )
+
+        if (forwardPlan != null) {
+            runCatching { forwardCoordinator?.enqueue(forwardPlan, auditId) }
+                .onFailure {
+                    Timber.w(it, "event=forward_enqueue_failed key=%s", notification.key)
+                    database.auditLogDao().updateForward(
+                        id = auditId,
+                        status = ForwardStatus.FAILED.name,
+                        detail = forwardPlan.targets.fold(null as String?) { detail, target ->
+                            ForwardAuditState.update(
+                                detail,
+                                target,
+                                ForwardStatus.FAILED,
+                                "enqueue failed"
+                            )
+                        }
+                    )
+                }
+        }
 
         Timber.i(
             "event=processing_completed package=%s key=%s rawId=%d auditId=%d observation=%s decision=%s source=%s action=%s durationMs=%d",

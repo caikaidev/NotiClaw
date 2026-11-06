@@ -26,5 +26,8 @@ data class AuditLogEntity(
     val processingStartedAt: Long? = null,
     val processingDurationMillis: Long? = null,
     val modelDurationMillis: Long? = null,
+    val forwardTargets: String? = null,
+    val forwardStatus: String? = null,
+    val forwardDetail: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )

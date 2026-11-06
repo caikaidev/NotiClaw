@@ -24,7 +24,8 @@ data class AnalysisResult(
 enum class ActionDirective {
     KEEP,
     RE_NOTIFY,
-    DISMISS
+    DISMISS,
+    FORWARD
 }
 
 data class NotificationDecision(

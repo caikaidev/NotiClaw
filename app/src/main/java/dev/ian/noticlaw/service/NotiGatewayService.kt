@@ -3,7 +3,6 @@ package dev.ian.noticlaw.service
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.ian.noticlaw.NotiClawApp
-import dev.ian.noticlaw.domain.action.ActionEngine
 import dev.ian.noticlaw.domain.action.NotificationCanceller
 import dev.ian.noticlaw.domain.notification.NotificationExtractor
 import java.util.concurrent.ConcurrentHashMap
@@ -32,14 +31,8 @@ class NotiGatewayService : NotificationListenerService() {
         super.onCreate()
         val app = application as NotiClawApp
         extractor = NotificationExtractor(this)
-        processor = NotificationProcessor(
-            database = app.database,
-            ruleProvider = app.ruleProvider,
-            decisionPipeline = app.decisionPipeline,
-            actionExecutor = ActionEngine(
-                context = this,
-                canceller = NotificationCanceller { key -> cancelNotification(key) }
-            )
+        processor = app.createNotificationProcessor(
+            NotificationCanceller { key -> cancelNotification(key) }
         )
         Timber.i("event=listener_created")
     }
@@ -108,6 +101,17 @@ class NotiGatewayService : NotificationListenerService() {
         }
         job.invokeOnCompletion {
             pendingJobs.remove(notification.key, job)
+        }
+    }
+
+    override fun onNotificationRemoved(
+        sbn: StatusBarNotification,
+        rankingMap: RankingMap,
+        reason: Int
+    ) {
+        super.onNotificationRemoved(sbn, rankingMap, reason)
+        if (reason == REASON_CLICK || reason == REASON_CANCEL || reason == REASON_CANCEL_ALL) {
+            (application as NotiClawApp).deviceActivityTracker.markHandled(sbn.key)
         }
     }
 

@@ -1,8 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Dev-only: enables the user-configured remote model endpoint.
-         oss/play builds do not declare INTERNET, so notification content
-         physically cannot leave the device there. -->
-    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Dev-only: SMS_RECEIVED broadcast supplements notification capture for
+         conditional forwarding (SIM slot, messages hidden from notifications).
+         Both permissions are runtime-granted by the user. -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+    <application>
+        <receiver
+            android:name=".forward.sms.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

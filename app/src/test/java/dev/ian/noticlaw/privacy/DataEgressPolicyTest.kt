@@ -58,4 +58,28 @@ class DataEgressPolicyTest {
             )
         )
     }
+
+    @Test
+    fun forwardContentIsDeniedUntilUserOptsIn() {
+        val request = DataEgressRequest(
+            target = DataEgressTarget.FORWARD,
+            containsNotificationContent = true,
+            userInitiated = false
+        )
+        assertFalse(DataEgressPolicy().isAllowed(request))
+        assertTrue(DataEgressPolicy(forwardAllowed = true).isAllowed(request))
+    }
+
+    @Test
+    fun forwardTestPushWithoutContentIsAllowed() {
+        assertTrue(
+            DataEgressPolicy().isAllowed(
+                DataEgressRequest(
+                    target = DataEgressTarget.FORWARD,
+                    containsNotificationContent = false,
+                    userInitiated = true
+                )
+            )
+        )
+    }
 }

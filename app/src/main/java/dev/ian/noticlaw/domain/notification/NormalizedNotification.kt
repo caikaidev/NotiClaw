@@ -85,7 +85,9 @@ data class NormalizedNotification(
     val media: List<NotificationMedia>,
     val richText: Map<String, RichTextMeta>,
     val observation: ObservationQuality,
-    val postedAt: Long
+    val postedAt: Long,
+    /** Zero-based SIM slot; only known for messages received via the SMS broadcast. */
+    val simSlot: Int? = null
 ) {
     val eligibility: AnalysisEligibility
         get() = when (observation.status) {
