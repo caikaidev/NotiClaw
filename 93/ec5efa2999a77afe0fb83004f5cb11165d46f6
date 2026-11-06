@@ -1,0 +1,37 @@
+gradle/gradle-daemon-jvm.properties
+  s_12d6e8424e1da6::t_31e222fa861ae1 1-13
+gradle.properties
+  s_85ae61b29bdf03::t_dc8bc89779268a 23-33
+gradle/libs.versions.toml
+  s_85ae61b29bdf03::t_618c677630fda0 2
+gradle/wrapper/gradle-wrapper.properties
+  s_85ae61b29bdf03::t_58343e5781c05d 3
+gradlew
+  s_85ae61b29bdf03::t_f99350b7daaa69 4
+settings.gradle.kts
+  s_85ae61b29bdf03::t_00eb06491e0923 14-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "93ec5efa2999a77afe0fb83004f5cb11165d46f6",
+  "prompts": {},
+  "sessions": {
+    "s_12d6e8424e1da6": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5080b300ffevPHVbCeoa0gHwJ",
+        "model": "unknown"
+      },
+      "human_author": "caikai <18942334641@163.com>"
+    },
+    "s_85ae61b29bdf03": {
+      "agent_id": {
+        "tool": "droid",
+        "id": "f316a4a5-5505-461f-a6ae-1195c4bd2bf0",
+        "model": "unknown"
+      },
+      "human_author": "caikai <18942334641@163.com>"
+    }
+  }
+}
