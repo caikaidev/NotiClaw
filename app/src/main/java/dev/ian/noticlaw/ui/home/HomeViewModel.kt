@@ -4,11 +4,15 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import dev.ian.noticlaw.NotiClawApp
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val db = (application as NotiClawApp).database
+    private val app = application as NotiClawApp
+    private val db = app.database
 
     val totalCount: Flow<Int> = db.auditLogDao().count()
     val noiseCount: Flow<Int> = db.auditLogDao().noiseCount()
+    val monitoredCount: Flow<Int> =
+        app.ruleRepository.configuration.map { it.monitoredPackages.size }
 }

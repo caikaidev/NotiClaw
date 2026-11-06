@@ -5,35 +5,25 @@
     <string name="cd_back">返回</string>
 
     <!-- 主屏幕 -->
-    <string name="notification_access_required">需要通知读取权限</string>
-    <string name="notification_access_desc">NotiClaw 需要读取通知权限才能正常运行。</string>
+    <string name="notification_access_desc">授予通知读取权限后，NotiClaw 才能开始工作。</string>
     <string name="grant_permission">授予权限</string>
-    <string name="post_notification_title">重要提醒通知权限</string>
-    <string name="post_notification_desc">允许发送通知，以便 NotiClaw 能够及时呈现高优先级决策提醒。若发送失败，系统始终会保留原始通知。</string>
-    <string name="post_notification_button">允许重要提醒</string>
-    <string name="dashboard_title">仪表盘</string>
+    <string name="post_notification_title">允许重要提醒</string>
+    <string name="post_notification_desc">用于再次提醒重要消息，原始通知始终保留。</string>
+    <string name="post_notification_button">允许</string>
     <string name="stat_processed">已处理</string>
-    <string name="stat_noise_filtered">已过滤杂音</string>
-    <string name="stat_data_uploaded">已上传数据</string>
-    <string name="stat_data_uploaded_zero">0 B</string>
-    <string name="local_ai_title">本地 AI</string>
-    <string name="local_ai_desc">优先执行规则。对于不确定的通知，将在有可用本地模型时使用模型进行分析。任何异常都会保留原始通知。</string>
-    <string name="view_audit_log">查看审计日志</string>
+    <string name="stat_noise_filtered">已过滤</string>
 
     <!-- 设置屏幕 -->
-    <string name="privacy_and_ai_title">隐私与 AI</string>
-    <string name="privacy_status_title">可验证的隐私状态</string>
     <string name="status_network_permission">网络权限</string>
-    <string name="status_remote_ai">远程 AI</string>
     <string name="status_telemetry">遥测数据</string>
-    <string name="status_model">模型</string>
+    <string name="status_model">AI 运行位置</string>
     <string name="status_distribution">分发渠道</string>
     <string name="status_granted">已授权</string>
     <string name="status_not_granted">未授权</string>
-    <string name="status_enabled">已启用</string>
-    <string name="status_disabled">已禁用</string>
+    <string name="status_enabled">已开启</string>
+    <string name="status_disabled">已关闭</string>
     <string name="status_none">无</string>
-    <string name="status_model_local">本地</string>
+    <string name="status_model_local">本机</string>
     <string name="status_model_cloud">云端（dev）</string>
     <string name="remote_ai_section_title">云端模型（dev）</string>
     <string name="remote_ai_disclosure">被监控应用的通知内容将发送到你配置的端点，请只使用你信任的服务商。</string>
@@ -44,30 +34,26 @@
     <string name="remote_ai_key_storage_hint">API key 使用 Android Keystore 中不可导出的密钥加密存储。</string>
     <string name="remote_ai_model_label">模型名称</string>
     <string name="remote_ai_model_placeholder">gpt-4o-mini</string>
-    <string name="remote_ai_save">保存云端配置</string>
+    <string name="remote_ai_save">保存</string>
     <string name="remote_ai_saved">云端配置已保存。</string>
     <string name="remote_ai_test">测试连接</string>
     <string name="remote_ai_testing">测试中…</string>
     <string name="remote_ai_test_success">连接成功，耗时 %1$s，回复：%2$s</string>
     <string name="remote_ai_test_failed">连接失败：%1$s</string>
     <string name="local_model_title">本地模型</string>
-    <string name="no_model_imported">未导入 .litertlm 模型。分析遇不确定时将自动放行并保留通知。</string>
-    <string name="model_info_format">%1$s\n%2$s\nSHA-256: %3$s…</string>
+    <string name="no_model_imported">未导入模型时，通知会原样保留。</string>
     <string name="import_local_model">导入本地模型</string>
     <string name="replace_local_model">更换本地模型</string>
     <string name="importing_model">正在导入模型…</string>
     <string name="model_imported_success">模型已导入并就绪。</string>
     <string name="model_import_failed">模型导入失败。</string>
     <string name="test_local_model">测试本地模型</string>
-    <string name="testing_local_model">正在测试本地模型…</string>
     <string name="model_test_wait_message">冷启动和热启动测试各自最多可能需要两分钟。</string>
-    <string name="model_test_success">模型响应成功</string>
     <string name="model_test_cold_result">冷启动：%1$s · %2$s</string>
     <string name="model_test_warm_result">热启动：%1$s · %2$s</string>
     <string name="model_test_within_budget">满足 30 秒限制</string>
     <string name="model_test_over_budget">超过 30 秒限制</string>
     <string name="model_test_parsed_result">解析结果：%1$s，置信度 %2$.2f</string>
-    <string name="model_test_output">热启动输出</string>
     <string name="model_test_failed">模型测试失败：%1$s</string>
     <string name="model_backend_status">执行后端：%1$s · %2$s</string>
     <string name="model_backend_not_selected">尚未选择</string>
@@ -80,7 +66,6 @@
     <string name="choose_apps">选择应用</string>
     <string name="app_list_disclosure_title">显示本机应用？</string>
     <string name="app_list_disclosure_message">为了让你在应用发送通知前完成选择，NotiClaw 将读取可启动应用的名称、图标和包名。列表仅在本机使用，绝不会上传。</string>
-    <string name="app_list_local_only">这里会显示可启动应用和曾经捕获到通知的应用。应用列表仅保留在本机。</string>
     <string name="continue_action">继续</string>
     <string name="cancel">取消</string>
     <string name="done">完成</string>
@@ -89,21 +74,16 @@
     <string name="no_apps_available">未找到可启动或曾经捕获到通知的应用。</string>
     <string name="no_apps_match_search">没有符合搜索条件的应用。</string>
     <string name="free_tier_limit_format">免费版本最多支持监控 %1$d 个应用。</string>
-    <string name="captured_count">已捕获 %1$d 条</string>
-    <string name="no_notifications_captured">尚未捕获通知</string>
     <string name="rule_label">哪些通知值得关注？</string>
     <string name="rule_placeholder">需要立即回复的消息标记为 HIGH</string>
     <string name="save_rule">保存规则</string>
-    <string name="privacy_disclaimer">通知内容均在本地处理和存储。NotiClaw 绝不会自动通过浏览器、分享、后台服务或网络外传通知内容。</string>
+    <string name="privacy_disclaimer">通知内容均在本地处理和存储。除非你开启条件转发，NotiClaw 不会通过浏览器、分享、后台服务或网络外传通知内容。</string>
 
     <!-- 审计日志屏幕 -->
-    <string name="audit_log_title">审计日志</string>
+    <string name="audit_log_title">处理记录</string>
     <string name="no_logs_title">暂无日志</string>
     <string name="no_logs_desc">已处理的通知将显示在此处</string>
-    <string name="audit_via">通过 %1$s</string>
-    <string name="audit_observation_action">观察状态：%1$s • 操作：%2$s</string>
     <string name="audit_ai_skipped">已跳过 AI 分析：%1$s</string>
-    <string name="action_keep">KEEP</string>
     <string name="export_support_bundle">导出</string>
     <string name="exporting_support_bundle">正在导出…</string>
     <string name="support_bundle_exported">支持包已导出。</string>
@@ -112,4 +92,84 @@
     <!-- 通知渠道 -->
     <string name="notification_channel_name">NotiClaw 重要提醒</string>
     <string name="notification_channel_desc">由 NotiClaw 筛选并呈递的高优先级重要通知</string>
+
+    <!-- 条件转发 / Conditional forwarding -->
+    <string name="forward_section_title">条件转发</string>
+    <string name="forward_disclosure">开启后，符合条件的短信和通知内容（包括验证码）将离开本设备，发送到你配置的 Bark、Webhook 或 Telegram 服务。请只使用你信任的服务。</string>
+    <string name="forward_enable">启用转发</string>
+    <string name="forward_targets_title">转发目标</string>
+    <string name="forward_target_bark">Bark</string>
+    <string name="forward_target_webhook">Webhook</string>
+    <string name="forward_target_telegram">Telegram</string>
+    <string name="forward_bark_server_label">Bark 服务器地址</string>
+    <string name="forward_bark_key_label">Bark 设备密钥</string>
+    <string name="forward_webhook_url_label">Webhook 地址</string>
+    <string name="forward_telegram_token_label">Telegram 机器人 Token</string>
+    <string name="forward_telegram_chat_label">Telegram 会话 ID</string>
+    <string name="forward_https_required">必须以 https:// 开头</string>
+    <string name="forward_secret_storage_hint">凭据加密保存在本机。发送测试推送前请先保存。</string>
+    <string name="forward_test_push">测试</string>
+    <string name="forward_testing">正在发送测试推送…</string>
+    <string name="forward_test_success">%1$s 测试推送已送达。</string>
+    <string name="forward_test_failed">%1$s 测试推送失败：%2$s</string>
+    <string name="forward_rule_title">转发规则</string>
+    <string name="forward_rule_packages_label">来源应用包名</string>
+    <string name="forward_rule_packages_hint">用逗号分隔；留空表示任意受监控的应用</string>
+    <string name="forward_rule_sender_label">发件人正则</string>
+    <string name="forward_rule_keyword_label">关键词正则</string>
+    <string name="forward_rule_regex_invalid">正则表达式无效。</string>
+    <string name="forward_rule_only_locked">仅在未使用手机时转发</string>
+    <string name="forward_rule_priority_title">AI 优先级阈值</string>
+    <string name="forward_rule_priority_any">忽略 AI 判定</string>
+    <string name="forward_rule_priority_high">仅高优先级</string>
+    <string name="forward_rule_priority_normal">普通及以上</string>
+    <string name="forward_sms_hint">开发版：同时通过广播读取收到的短信，以获得卡槽信息和被通知栏隐藏的短信。</string>
+    <string name="forward_sms_grant">授予短信权限</string>
+    <string name="forward_sms_granted">已授予短信权限</string>
+    <string name="forward_save">保存</string>
+    <string name="forward_saved">转发配置已保存。</string>
+    <string name="forward_save_failed">无法加密凭据，未保存任何内容。</string>
+    <string name="forward_rom_hint">部分国产 ROM 需要关闭“验证码安全保护”，并将 NotiClaw 设为后台无限制。短信应用还必须在受监控应用之中。</string>
+    <string name="forward_risk_title">要把消息内容发送到设备之外吗？</string>
+    <string name="forward_risk_message">转发的短信和通知可能包含验证码和隐私信息。它们会通过互联网发送到你配置的服务，且无法撤回，任何能访问这些服务的人都可以看到。仅在你接受这一点时开启。</string>
+    <string name="forward_risk_confirm">我已了解，开启</string>
+    <string name="forward_risk_cancel">取消</string>
+    <string name="forward_rule_presets_title">命中任一类别或关键词正则即转发</string>
+    <string name="forward_preset_verification_code">验证码</string>
+    <string name="forward_preset_urgent_notice">重要提醒（权益过期、欠费停机、冻结、安全风险等）</string>
+
+    <!-- Simplified UI -->
+    <string name="home_status_running">运行中</string>
+    <string name="home_status_stopped">未运行</string>
+    <plurals name="home_status_monitoring">
+        <item quantity="other">正在守护 %1$d 个应用</item>
+    </plurals>
+    <string name="home_status_no_apps">选择要守护的应用即可开始。</string>
+    <string name="audit_log_summary">查看每条通知的处理结果</string>
+    <string name="settings_model_title">AI 模型</string>
+    <string name="settings_model_none">未导入模型</string>
+    <string name="settings_privacy_title">隐私</string>
+    <string name="settings_privacy_local">通知仅在本机处理</string>
+    <string name="settings_privacy_egress_on">部分内容会发送到设备之外</string>
+    <string name="settings_version">版本 %1$s</string>
+    <string name="model_test_ok">模型响应正常，耗时 %1$s</string>
+    <string name="priority_high">重要</string>
+    <string name="priority_normal">普通</string>
+    <string name="priority_low">低优先级</string>
+    <string name="action_re_notified">已提醒</string>
+    <string name="action_dismissed">已收起</string>
+    <string name="forward_status_sent">已转发</string>
+    <string name="forward_status_failed">转发失败</string>
+    <string name="forward_presence_title">转发时机</string>
+    <string name="forward_rule_only_locked_desc">锁屏或熄屏时才转发，正在用手机时不转发。</string>
+    <string name="forward_confirm_delay_title">等待确认</string>
+    <string name="forward_confirm_delay_desc">等待期间如果你解锁了手机，或者点开、划掉了这条通知，就不再转发。</string>
+    <string name="forward_delay_none">立即</string>
+    <string name="forward_delay_seconds">%1$d 秒</string>
+    <string name="forward_delay_minutes">%1$d 分钟</string>
+    <string name="forward_min_away_title">手机闲置至少</string>
+    <string name="forward_away_any">不限</string>
+    <string name="forward_min_away_desc">从上次熄屏且之后没有再解锁开始计算。</string>
+    <string name="forward_status_skipped">未转发</string>
+
 </resources>

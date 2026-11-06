@@ -1,17 +1,21 @@
 package dev.ian.noticlaw.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -22,54 +26,72 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ian.noticlaw.BuildConfig
+import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ai.local.LocalModelInfo
 import dev.ian.noticlaw.ai.local.ModelBackendPreference
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.privacy.PrivacyStatus
-import dev.ian.noticlaw.NotiClawApp
+import dev.ian.noticlaw.ui.components.AppIcon
+import dev.ian.noticlaw.ui.components.GroupDivider
+import dev.ian.noticlaw.ui.components.HintText
+import dev.ian.noticlaw.ui.components.NavigationGroup
+import dev.ian.noticlaw.ui.components.NavigationRow
+import dev.ian.noticlaw.ui.components.SectionCard
+import dev.ian.noticlaw.ui.components.SwitchRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import androidx.lifecycle.viewmodel.compose.viewModel
+
+private enum class SettingsPage(@StringRes val titleRes: Int) {
+    APPS(R.string.monitored_apps_title),
+    MODEL(R.string.settings_model_title),
+    FORWARD(R.string.forward_section_title),
+    PRIVACY(R.string.settings_privacy_title)
+}
+
+private val isDevBuild = BuildConfig.DISTRIBUTION == "dev"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,56 +100,26 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val privacyStatus = remember(context) { PrivacyStatus.from(context) }
     val app = context.applicationContext as NotiClawApp
-    val scope = rememberCoroutineScope()
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var activeModel by remember { mutableStateOf(app.modelManager.activeModel()) }
-    var importMessage by remember { mutableStateOf<String?>(null) }
-    var selectionMessage by remember { mutableStateOf<String?>(null) }
-    var showAppListDisclosure by remember { mutableStateOf(false) }
-    var showAppPicker by remember { mutableStateOf(false) }
     val ruleSettings by viewModel.ruleSettings.collectAsState()
-    val modelBackendStatus by viewModel.modelBackendStatus.collectAsState()
-    val modelBackendPreference by viewModel.modelBackendPreference.collectAsState()
-    val modelTestState by viewModel.modelTestState.collectAsState()
     val remoteAiConfig by viewModel.remoteAiConfig.collectAsState()
-    val remoteTestState by viewModel.remoteTestState.collectAsState()
-    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                importMessage = context.getString(R.string.importing_model)
-                val result = withContext(Dispatchers.IO) {
-                    runCatching { app.modelManager.importModel(uri) }
-                }
-                result.onSuccess {
-                    activeModel = it
-                    viewModel.resetModelTest()
-                    importMessage = context.getString(R.string.model_imported_success)
-                    Timber.i(
-                        "event=model_imported file=%s sizeBytes=%d sha256=%s",
-                        it.file.name,
-                        it.sizeBytes,
-                        it.sha256
-                    )
-                }.onFailure {
-                    importMessage = it.message ?: context.getString(R.string.model_import_failed)
-                    Timber.e(it, "event=model_import_failed")
-                }
-            }
-        }
-    }
+    val forwardConfig by viewModel.forwardConfig.collectAsState()
+    val forwardTestState by viewModel.forwardTestState.collectAsState()
+    val remoteActive = RoutingAnalyzer.isRemoteActive(remoteAiConfig)
+
+    BackHandler(enabled = page != null) { page = null }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.privacy_and_ai_title)) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
+                title = {
+                    Text(stringResource(page?.titleRes ?: R.string.settings))
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (page != null) page = null else onBack() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back)
@@ -137,449 +129,182 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        AnimatedContent(
+            targetState = page,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.privacy_status_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            StatusCard(
-                label = stringResource(R.string.status_network_permission),
-                value = stringResource(
-                    if (privacyStatus.networkPermissionGranted) R.string.status_granted else R.string.status_not_granted
-                )
-            )
-            StatusCard(
-                label = stringResource(R.string.status_remote_ai),
-                value = stringResource(
-                    if (privacyStatus.remoteAiEnabled) R.string.status_enabled else R.string.status_disabled
-                )
-            )
-            StatusCard(
-                label = stringResource(R.string.status_telemetry),
-                value = stringResource(
-                    if (privacyStatus.telemetryEnabled) R.string.status_enabled else R.string.status_none
-                )
-            )
-            StatusCard(
-                label = stringResource(R.string.status_model),
-                value = if (RoutingAnalyzer.isRemoteActive(remoteAiConfig)) {
-                    stringResource(R.string.status_model_cloud)
-                } else if (privacyStatus.modelMode == "LOCAL") {
-                    stringResource(R.string.status_model_local)
-                } else {
-                    privacyStatus.modelMode
-                }
-            )
-            StatusCard(
-                label = stringResource(R.string.status_distribution),
-                value = privacyStatus.distribution.uppercase()
-            )
-
-            Text(
-                text = stringResource(R.string.local_model_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = activeModel?.let {
-                    stringResource(
-                        R.string.model_info_format,
-                        it.file.name,
-                        formatBytes(it.sizeBytes),
-                        it.sha256.take(16)
-                    )
-                } ?: stringResource(R.string.no_model_imported),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = stringResource(
-                    R.string.model_backend_status,
-                    modelBackendStatus.activeBackend?.name
-                        ?: stringResource(R.string.model_backend_not_selected),
-                    modelBackendStatus.phase.name
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            modelBackendStatus.fallbackReason?.let { reason ->
-                Text(
-                    text = stringResource(R.string.model_backend_fallback, reason),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.force_cpu_title),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = stringResource(R.string.force_cpu_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = modelBackendPreference == ModelBackendPreference.CPU,
-                    onCheckedChange = { forceCpu ->
-                        viewModel.setModelBackendPreference(
-                            if (forceCpu) ModelBackendPreference.CPU else ModelBackendPreference.AUTO
-                        )
+                .consumeWindowInsets(innerPadding),
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "settings_page"
+        ) { current ->
+            when (current) {
+                null -> SettingsHub(
+                    monitoredSummary = stringResource(
+                        R.string.apps_selected_count,
+                        ruleSettings.monitoredCount,
+                        ruleSettings.maximumApps
+                    ),
+                    modelSummary = when {
+                        remoteActive -> stringResource(R.string.status_model_cloud)
+                        else -> activeModel?.file?.name
+                            ?: stringResource(R.string.settings_model_none)
                     },
-                    enabled = modelTestState !is ModelTestState.Running
-                )
-            }
-            Button(
-                onClick = {
-                    modelPicker.launch(
-                        arrayOf("application/octet-stream", "application/zip", "*/*")
-                    )
-                },
-                enabled = modelTestState !is ModelTestState.Running,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    if (activeModel == null) {
-                        stringResource(R.string.import_local_model)
-                    } else {
-                        stringResource(R.string.replace_local_model)
-                    }
-                )
-            }
-            importMessage?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            OutlinedButton(
-                onClick = viewModel::testLocalModel,
-                enabled = activeModel != null && modelTestState !is ModelTestState.Running,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    if (modelTestState is ModelTestState.Running) {
-                        stringResource(R.string.testing_local_model)
-                    } else {
-                        stringResource(R.string.test_local_model)
-                    }
-                )
-            }
-            when (val state = modelTestState) {
-                ModelTestState.Idle -> Unit
-                ModelTestState.Running -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        Text(
-                            text = stringResource(R.string.model_test_wait_message),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                is ModelTestState.Success -> {
-                    val result = state.result
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.model_test_success),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.model_test_backend,
-                                    result.warmRun.backendName
-                                        ?: stringResource(R.string.model_backend_not_selected)
-                                ),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            result.coldRun.backendFallbackReason?.let { reason ->
-                                Text(
-                                    text = stringResource(
-                                        R.string.model_backend_fallback,
-                                        reason
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
-                            }
-                            Text(
-                                text = stringResource(
-                                    R.string.model_test_cold_result,
-                                    formatDuration(result.coldRun.durationMillis),
-                                    stringResource(
-                                        if (result.coldRunWithinBudget) {
-                                            R.string.model_test_within_budget
-                                        } else {
-                                            R.string.model_test_over_budget
-                                        }
-                                    )
-                                ),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.model_test_warm_result,
-                                    formatDuration(result.warmRun.durationMillis),
-                                    stringResource(
-                                        if (result.warmRunWithinBudget) {
-                                            R.string.model_test_within_budget
-                                        } else {
-                                            R.string.model_test_over_budget
-                                        }
-                                    )
-                                ),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.model_test_parsed_result,
-                                    result.warmRun.parsedResult.priority.name,
-                                    result.warmRun.parsedResult.confidence
-                                ),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = stringResource(R.string.model_test_output),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = result.warmRun.responsePreview,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                is ModelTestState.Failure -> {
-                    Text(
-                        text = stringResource(R.string.model_test_failed, state.reason),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-
-            if (BuildConfig.REMOTE_AI_ENABLED) {
-                var baseUrlInput by remember { mutableStateOf(remoteAiConfig.baseUrl) }
-                var apiKeyInput by remember { mutableStateOf(remoteAiConfig.apiKey) }
-                var modelInput by remember { mutableStateOf(remoteAiConfig.model) }
-                var remoteSavedMessage by remember { mutableStateOf<String?>(null) }
-
-                Text(
-                    text = stringResource(R.string.remote_ai_section_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = stringResource(R.string.remote_ai_disclosure),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.remote_ai_enable))
-                    Switch(
-                        checked = remoteAiConfig.enabled,
-                        onCheckedChange = { enabled ->
-                            viewModel.saveRemoteAiConfig(
-                                remoteAiConfig.copy(enabled = enabled)
-                            )
-                        }
-                    )
-                }
-                OutlinedTextField(
-                    value = baseUrlInput,
-                    onValueChange = {
-                        baseUrlInput = it
-                        remoteSavedMessage = null
-                    },
-                    label = { Text(stringResource(R.string.remote_ai_base_url_label)) },
-                    placeholder = { Text(stringResource(R.string.remote_ai_base_url_placeholder)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = {
-                        apiKeyInput = it
-                        remoteSavedMessage = null
-                    },
-                    label = { Text(stringResource(R.string.remote_ai_api_key_label)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = stringResource(R.string.remote_ai_key_storage_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = modelInput,
-                    onValueChange = {
-                        modelInput = it
-                        remoteSavedMessage = null
-                    },
-                    label = { Text(stringResource(R.string.remote_ai_model_label)) },
-                    placeholder = { Text(stringResource(R.string.remote_ai_model_placeholder)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = {
-                        viewModel.saveRemoteAiConfig(
-                            remoteAiConfig.copy(
-                                baseUrl = baseUrlInput,
-                                apiKey = apiKeyInput,
-                                model = modelInput
-                            )
-                        )
-                        viewModel.resetRemoteTest()
-                        remoteSavedMessage = context.getString(R.string.remote_ai_saved)
-                    },
-                    enabled = remoteTestState !is RemoteTestState.Running,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.remote_ai_save))
-                }
-                remoteSavedMessage?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                OutlinedButton(
-                    onClick = viewModel::testRemoteModel,
-                    enabled = remoteAiConfig.isUsable &&
-                        remoteTestState !is RemoteTestState.Running,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        if (remoteTestState is RemoteTestState.Running) {
-                            stringResource(R.string.remote_ai_testing)
+                    forwardSummary = stringResource(
+                        if (forwardConfig.enabled) R.string.status_enabled else R.string.status_disabled
+                    ),
+                    privacySummary = stringResource(
+                        if (forwardConfig.enabled || remoteActive) {
+                            R.string.settings_privacy_egress_on
                         } else {
-                            stringResource(R.string.remote_ai_test)
+                            R.string.settings_privacy_local
                         }
+                    ),
+                    onOpen = { page = it }
+                )
+                SettingsPage.APPS -> AppsPage(
+                    ruleSettings = ruleSettings,
+                    viewModel = viewModel
+                )
+                SettingsPage.MODEL -> ModelPage(
+                    activeModel = activeModel,
+                    onModelImported = { activeModel = it },
+                    viewModel = viewModel
+                )
+                SettingsPage.FORWARD -> SettingsPageColumn {
+                    ForwardSettingsSection(
+                        config = forwardConfig,
+                        testState = forwardTestState,
+                        onSave = viewModel::saveForwardConfig,
+                        onTest = viewModel::testForward
                     )
                 }
-                when (val state = remoteTestState) {
-                    RemoteTestState.Idle -> Unit
-                    RemoteTestState.Running -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                            Text(
-                                text = stringResource(R.string.remote_ai_testing),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    is RemoteTestState.Success -> {
-                        Text(
-                            text = stringResource(
-                                R.string.remote_ai_test_success,
-                                formatDuration(state.durationMillis),
-                                state.replyPreview
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    is RemoteTestState.Failure -> {
-                        Text(
-                            text = stringResource(R.string.remote_ai_test_failed, state.reason),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                SettingsPage.PRIVACY -> PrivacyPage(
+                    remoteActive = remoteActive,
+                    forwardingEnabled = forwardConfig.enabled
+                )
             }
+        }
+    }
+}
 
-            Text(
-                text = stringResource(R.string.monitored_apps_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+@Composable
+internal fun SettingsPageColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun SettingsHub(
+    monitoredSummary: String,
+    modelSummary: String,
+    forwardSummary: String,
+    privacySummary: String,
+    onOpen: (SettingsPage) -> Unit
+) {
+    SettingsPageColumn {
+        NavigationGroup {
+            NavigationRow(
+                icon = Icons.Default.Notifications,
+                title = stringResource(SettingsPage.APPS.titleRes),
+                summary = monitoredSummary,
+                onClick = { onOpen(SettingsPage.APPS) }
             )
+            GroupDivider()
+            NavigationRow(
+                icon = Icons.Default.Build,
+                title = stringResource(SettingsPage.MODEL.titleRes),
+                summary = modelSummary,
+                onClick = { onOpen(SettingsPage.MODEL) }
+            )
+            GroupDivider()
+            NavigationRow(
+                icon = Icons.AutoMirrored.Filled.Send,
+                title = stringResource(SettingsPage.FORWARD.titleRes),
+                summary = forwardSummary,
+                onClick = { onOpen(SettingsPage.FORWARD) }
+            )
+        }
+        NavigationGroup {
+            NavigationRow(
+                icon = Icons.Default.Lock,
+                title = stringResource(SettingsPage.PRIVACY.titleRes),
+                summary = privacySummary,
+                onClick = { onOpen(SettingsPage.PRIVACY) }
+            )
+        }
+        HintText(
+            text = stringResource(
+                R.string.settings_version,
+                if (isDevBuild) "${BuildConfig.VERSION_NAME} (dev)" else BuildConfig.VERSION_NAME
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.outline
+        )
+    }
+}
+
+// ── Monitored apps ──────────────────────────────────────────
+
+@Composable
+private fun AppsPage(
+    ruleSettings: RuleSettingsUiState,
+    viewModel: SettingsViewModel
+) {
+    val context = LocalContext.current
+    var limitMessage by remember { mutableStateOf<String?>(null) }
+    var showAppListDisclosure by remember { mutableStateOf(false) }
+    var showAppPicker by remember { mutableStateOf(false) }
+    val limitText = context.getString(R.string.free_tier_limit_format, ruleSettings.maximumApps)
+
+    SettingsPageColumn {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 text = stringResource(
                     R.string.apps_selected_count,
                     ruleSettings.monitoredCount,
                     ruleSettings.maximumApps
                 ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            OutlinedButton(
-                onClick = {
-                    selectionMessage = null
-                    showAppListDisclosure = true
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.choose_apps))
-            }
-            selectionMessage?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            if (ruleSettings.apps.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.no_apps_configured),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            ruleSettings.apps.forEach { appRule ->
-                AppRuleCard(
-                    state = appRule,
-                    onMonitoredChange = {
-                        val accepted = viewModel.setMonitored(appRule.packageName, it)
-                        if (!accepted) {
-                            importMessage = context.getString(
-                                R.string.free_tier_limit_format,
-                                ruleSettings.maximumApps
-                            )
-                        }
-                    },
-                    onSaveRule = { viewModel.saveRule(appRule.packageName, it) }
-                )
-            }
-
-            Text(
-                text = stringResource(R.string.privacy_disclaimer),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            FilledTonalButton(
+                onClick = {
+                    limitMessage = null
+                    showAppListDisclosure = true
+                }
+            ) {
+                Text(stringResource(R.string.choose_apps))
+            }
+        }
+        limitMessage?.let { HintText(it, color = MaterialTheme.colorScheme.error) }
+        if (ruleSettings.apps.isEmpty()) {
+            HintText(
+                text = stringResource(R.string.no_apps_configured),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 32.dp)
+            )
+        }
+        ruleSettings.apps.forEach { appRule ->
+            AppRuleCard(
+                state = appRule,
+                onMonitoredChange = {
+                    val accepted = viewModel.setMonitored(appRule.packageName, it)
+                    limitMessage = if (accepted) null else limitText
+                },
+                onSaveRule = { viewModel.saveRule(appRule.packageName, it) }
+            )
         }
     }
 
@@ -612,14 +337,7 @@ fun SettingsScreen(
             state = ruleSettings,
             onDismiss = { showAppPicker = false },
             onMonitoredChange = { packageName, monitored ->
-                val accepted = viewModel.setMonitored(packageName, monitored)
-                if (!accepted) {
-                    selectionMessage = context.getString(
-                        R.string.free_tier_limit_format,
-                        ruleSettings.maximumApps
-                    )
-                }
-                accepted
+                viewModel.setMonitored(packageName, monitored)
             }
         )
     }
@@ -634,60 +352,35 @@ private fun AppRuleCard(
     var rule by remember(state.packageName, state.semanticRule) {
         mutableStateOf(state.semanticRule)
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
+            AppIcon(packageName = state.packageName, appName = state.appName)
+            Text(
+                text = state.appName,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Switch(checked = state.monitored, onCheckedChange = onMonitoredChange)
+        }
+        if (state.monitored) {
+            OutlinedTextField(
+                value = rule,
+                onValueChange = { rule = it },
+                label = { Text(stringResource(R.string.rule_label)) },
+                placeholder = { Text(stringResource(R.string.rule_placeholder)) },
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                AppIcon(
-                    packageName = state.packageName,
-                    appName = state.appName
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.appName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    if (state.appName != state.packageName) {
-                        Text(
-                            text = state.packageName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = if (state.capturedCount > 0) {
-                            stringResource(R.string.captured_count, state.capturedCount)
-                        } else {
-                            stringResource(R.string.no_notifications_captured)
-                        },
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                Switch(
-                    checked = state.monitored,
-                    onCheckedChange = onMonitoredChange
-                )
-            }
-            if (state.monitored) {
-                OutlinedTextField(
-                    value = rule,
-                    onValueChange = { rule = it },
-                    label = { Text(stringResource(R.string.rule_label)) },
-                    placeholder = { Text(stringResource(R.string.rule_placeholder)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2
-                )
-                Button(
+                minLines = 2
+            )
+            if (rule != state.semanticRule) {
+                TextButton(
                     onClick = { onSaveRule(rule) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.align(Alignment.End)
                 ) {
                     Text(stringResource(R.string.save_rule))
                 }
@@ -733,11 +426,6 @@ private fun AppPickerDialog(
                     text = stringResource(R.string.choose_apps),
                     style = MaterialTheme.typography.headlineSmall
                 )
-                Text(
-                    text = stringResource(R.string.app_list_local_only),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -745,25 +433,22 @@ private fun AppPickerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                selectionError?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
+                selectionError?.let { HintText(it, color = MaterialTheme.colorScheme.error) }
                 if (state.isAppListLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .align(Alignment.CenterHorizontally)
+                    )
                 } else if (filteredApps.isEmpty()) {
-                    Text(
-                        text = stringResource(
+                    HintText(
+                        stringResource(
                             if (searchQuery.isBlank()) {
                                 R.string.no_apps_available
                             } else {
                                 R.string.no_apps_match_search
                             }
-                        ),
-                        style = MaterialTheme.typography.bodyMedium
+                        )
                     )
                 } else {
                     LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
@@ -785,17 +470,14 @@ private fun AppPickerDialog(
                                     }
                                 }
                             )
-                            HorizontalDivider()
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End)
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.done))
-                    }
+                    Text(stringResource(R.string.done))
                 }
             }
         }
@@ -810,92 +492,413 @@ private fun AppPickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        AppIcon(
-            packageName = state.packageName,
-            appName = state.appName
+        AppIcon(packageName = state.packageName, appName = state.appName, size = 36.dp)
+        Text(
+            text = state.appName,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = state.appName,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = state.packageName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Checkbox(checked = state.monitored, onCheckedChange = onMonitoredChange)
+    }
+}
+
+// ── AI model ────────────────────────────────────────────────
+
+@Composable
+private fun ModelPage(
+    activeModel: LocalModelInfo?,
+    onModelImported: (LocalModelInfo) -> Unit,
+    viewModel: SettingsViewModel
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as NotiClawApp
+    val scope = rememberCoroutineScope()
+    var importMessage by remember { mutableStateOf<String?>(null) }
+    val modelBackendStatus by viewModel.modelBackendStatus.collectAsState()
+    val modelBackendPreference by viewModel.modelBackendPreference.collectAsState()
+    val modelTestState by viewModel.modelTestState.collectAsState()
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                importMessage = context.getString(R.string.importing_model)
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { app.modelManager.importModel(uri) }
+                }
+                result.onSuccess {
+                    onModelImported(it)
+                    viewModel.resetModelTest()
+                    importMessage = context.getString(R.string.model_imported_success)
+                    Timber.i(
+                        "event=model_imported file=%s sizeBytes=%d sha256=%s",
+                        it.file.name,
+                        it.sizeBytes,
+                        it.sha256
+                    )
+                }.onFailure {
+                    importMessage = it.message ?: context.getString(R.string.model_import_failed)
+                    Timber.e(it, "event=model_import_failed")
+                }
+            }
+        }
+    }
+    val testRunning = modelTestState is ModelTestState.Running
+
+    SettingsPageColumn {
+        SectionCard(title = stringResource(R.string.local_model_title)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = activeModel?.file?.name ?: stringResource(R.string.settings_model_none),
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                HintText(
+                    activeModel?.let { formatBytes(it.sizeBytes) }
+                        ?: stringResource(R.string.no_model_imported)
+                )
+                if (isDevBuild) {
+                    activeModel?.let {
+                        HintText(
+                            text = "SHA-256 ${it.sha256.take(16)}…",
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                    HintText(
+                        text = stringResource(
+                            R.string.model_backend_status,
+                            modelBackendStatus.activeBackend?.name
+                                ?: stringResource(R.string.model_backend_not_selected),
+                            modelBackendStatus.phase.name
+                        ),
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    modelBackendStatus.fallbackReason?.let { reason ->
+                        HintText(
+                            text = stringResource(R.string.model_backend_fallback, reason),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = {
+                        modelPicker.launch(
+                            arrayOf("application/octet-stream", "application/zip", "*/*")
+                        )
+                    },
+                    enabled = !testRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        stringResource(
+                            if (activeModel == null) R.string.import_local_model else R.string.replace_local_model
+                        )
+                    )
+                }
+                OutlinedButton(
+                    onClick = viewModel::testLocalModel,
+                    enabled = activeModel != null && !testRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.test_local_model))
+                }
+            }
+            importMessage?.let { HintText(it, color = MaterialTheme.colorScheme.primary) }
+            ModelTestResult(modelTestState)
+        }
+
+        SectionCard {
+            SwitchRow(
+                title = stringResource(R.string.force_cpu_title),
+                description = stringResource(R.string.force_cpu_description),
+                checked = modelBackendPreference == ModelBackendPreference.CPU,
+                onCheckedChange = { forceCpu ->
+                    viewModel.setModelBackendPreference(
+                        if (forceCpu) ModelBackendPreference.CPU else ModelBackendPreference.AUTO
+                    )
+                },
+                enabled = !testRunning
             )
         }
-        Checkbox(
-            checked = state.monitored,
-            onCheckedChange = onMonitoredChange
+
+        if (BuildConfig.REMOTE_AI_ENABLED) {
+            RemoteModelSection(viewModel)
+        }
+    }
+}
+
+@Composable
+private fun ModelTestResult(state: ModelTestState) {
+    when (state) {
+        ModelTestState.Idle -> Unit
+        ModelTestState.Running -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            HintText(stringResource(R.string.model_test_wait_message))
+        }
+        is ModelTestState.Success -> {
+            val result = state.result
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                HintText(
+                    text = stringResource(
+                        R.string.model_test_ok,
+                        formatDuration(result.warmRun.durationMillis)
+                    ),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (isDevBuild) {
+                    HintText(
+                        stringResource(
+                            R.string.model_test_backend,
+                            result.warmRun.backendName
+                                ?: stringResource(R.string.model_backend_not_selected)
+                        )
+                    )
+                    result.coldRun.backendFallbackReason?.let { reason ->
+                        HintText(
+                            text = stringResource(R.string.model_backend_fallback, reason),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    HintText(
+                        stringResource(
+                            R.string.model_test_cold_result,
+                            formatDuration(result.coldRun.durationMillis),
+                            stringResource(
+                                if (result.coldRunWithinBudget) {
+                                    R.string.model_test_within_budget
+                                } else {
+                                    R.string.model_test_over_budget
+                                }
+                            )
+                        )
+                    )
+                    HintText(
+                        stringResource(
+                            R.string.model_test_warm_result,
+                            formatDuration(result.warmRun.durationMillis),
+                            stringResource(
+                                if (result.warmRunWithinBudget) {
+                                    R.string.model_test_within_budget
+                                } else {
+                                    R.string.model_test_over_budget
+                                }
+                            )
+                        )
+                    )
+                    HintText(
+                        stringResource(
+                            R.string.model_test_parsed_result,
+                            result.warmRun.parsedResult.priority.name,
+                            result.warmRun.parsedResult.confidence
+                        )
+                    )
+                    HintText(
+                        text = result.warmRun.responsePreview,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+        }
+        is ModelTestState.Failure -> HintText(
+            text = stringResource(R.string.model_test_failed, state.reason),
+            color = MaterialTheme.colorScheme.error
         )
     }
 }
 
 @Composable
-private fun AppIcon(
-    packageName: String,
-    appName: String
+private fun RemoteModelSection(viewModel: SettingsViewModel) {
+    val context = LocalContext.current
+    val remoteAiConfig by viewModel.remoteAiConfig.collectAsState()
+    val remoteTestState by viewModel.remoteTestState.collectAsState()
+    var baseUrlInput by remember { mutableStateOf(remoteAiConfig.baseUrl) }
+    var apiKeyInput by remember { mutableStateOf(remoteAiConfig.apiKey) }
+    var modelInput by remember { mutableStateOf(remoteAiConfig.model) }
+    var remoteSavedMessage by remember { mutableStateOf<String?>(null) }
+    val testRunning = remoteTestState is RemoteTestState.Running
+
+    SectionCard(title = stringResource(R.string.remote_ai_section_title)) {
+        SwitchRow(
+            title = stringResource(R.string.remote_ai_enable),
+            description = stringResource(R.string.remote_ai_disclosure),
+            checked = remoteAiConfig.enabled,
+            onCheckedChange = { enabled ->
+                viewModel.saveRemoteAiConfig(remoteAiConfig.copy(enabled = enabled))
+            }
+        )
+        if (remoteAiConfig.enabled) {
+            OutlinedTextField(
+                value = baseUrlInput,
+                onValueChange = {
+                    baseUrlInput = it
+                    remoteSavedMessage = null
+                },
+                label = { Text(stringResource(R.string.remote_ai_base_url_label)) },
+                placeholder = { Text(stringResource(R.string.remote_ai_base_url_placeholder)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = apiKeyInput,
+                onValueChange = {
+                    apiKeyInput = it
+                    remoteSavedMessage = null
+                },
+                label = { Text(stringResource(R.string.remote_ai_api_key_label)) },
+                supportingText = { Text(stringResource(R.string.remote_ai_key_storage_hint)) },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = modelInput,
+                onValueChange = {
+                    modelInput = it
+                    remoteSavedMessage = null
+                },
+                label = { Text(stringResource(R.string.remote_ai_model_label)) },
+                placeholder = { Text(stringResource(R.string.remote_ai_model_placeholder)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = {
+                        viewModel.saveRemoteAiConfig(
+                            remoteAiConfig.copy(
+                                baseUrl = baseUrlInput,
+                                apiKey = apiKeyInput,
+                                model = modelInput
+                            )
+                        )
+                        viewModel.resetRemoteTest()
+                        remoteSavedMessage = context.getString(R.string.remote_ai_saved)
+                    },
+                    enabled = !testRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.remote_ai_save))
+                }
+                OutlinedButton(
+                    onClick = viewModel::testRemoteModel,
+                    enabled = remoteAiConfig.isUsable && !testRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        stringResource(
+                            if (testRunning) R.string.remote_ai_testing else R.string.remote_ai_test
+                        )
+                    )
+                }
+            }
+            remoteSavedMessage?.let { HintText(it, color = MaterialTheme.colorScheme.primary) }
+            when (val state = remoteTestState) {
+                RemoteTestState.Idle, RemoteTestState.Running -> Unit
+                is RemoteTestState.Success -> HintText(
+                    text = stringResource(
+                        R.string.remote_ai_test_success,
+                        formatDuration(state.durationMillis),
+                        state.replyPreview
+                    ),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                is RemoteTestState.Failure -> HintText(
+                    text = stringResource(R.string.remote_ai_test_failed, state.reason),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+// ── Privacy ─────────────────────────────────────────────────
+
+@Composable
+private fun PrivacyPage(
+    remoteActive: Boolean,
+    forwardingEnabled: Boolean
 ) {
     val context = LocalContext.current
-    val icon = remember(packageName) {
-        runCatching {
-            context.packageManager.getApplicationIcon(packageName)
-                .toBitmap(width = 96, height = 96)
-                .asImageBitmap()
-        }.getOrNull()
-    }
-    if (icon != null) {
-        Image(
-            bitmap = icon,
-            contentDescription = null,
-            modifier = Modifier.size(40.dp)
-        )
-    } else {
-        Surface(
-            modifier = Modifier.size(40.dp),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.secondaryContainer
-        ) {
-            Text(
-                text = appName.take(1).uppercase(),
-                modifier = Modifier.padding(10.dp),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
+    val privacyStatus = remember(context) { PrivacyStatus.from(context) }
+
+    SettingsPageColumn {
+        SectionCard {
+            StatusRow(
+                label = stringResource(R.string.status_model),
+                value = stringResource(
+                    if (remoteActive) R.string.status_model_cloud else R.string.status_model_local
+                )
             )
+            StatusRow(
+                label = stringResource(R.string.forward_section_title),
+                value = stringResource(
+                    if (forwardingEnabled) R.string.status_enabled else R.string.status_disabled
+                )
+            )
+            StatusRow(
+                label = stringResource(R.string.status_telemetry),
+                value = stringResource(
+                    if (privacyStatus.telemetryEnabled) R.string.status_enabled else R.string.status_none
+                )
+            )
+            StatusRow(
+                label = stringResource(R.string.status_network_permission),
+                value = stringResource(
+                    if (privacyStatus.networkPermissionGranted) {
+                        R.string.status_granted
+                    } else {
+                        R.string.status_not_granted
+                    }
+                )
+            )
+            if (isDevBuild) {
+                StatusRow(
+                    label = stringResource(R.string.status_distribution),
+                    value = privacyStatus.distribution
+                )
+            }
         }
+        HintText(
+            text = stringResource(R.string.privacy_disclaimer),
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun StatusRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.End
+        )
     }
 }
 
 private fun formatBytes(bytes: Long): String {
     val mib = bytes / (1024.0 * 1024.0)
-    return "%.1f MiB".format(mib)
+    return if (mib >= 1024) "%.2f GB".format(mib / 1024) else "%.1f MB".format(mib)
 }
 
 private fun formatDuration(durationMillis: Long): String =
-    "%.2f s".format(durationMillis / 1_000.0)
-
-@Composable
-private fun StatusCard(label: String, value: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
-            Text(
-                value,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
+    "%.1f s".format(durationMillis / 1_000.0)
