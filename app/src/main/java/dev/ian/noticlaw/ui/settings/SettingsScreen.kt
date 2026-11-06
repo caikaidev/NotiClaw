@@ -1,5 +1,7 @@
 package dev.ian.noticlaw.ui.settings
 
+import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,8 +59,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +83,9 @@ import dev.ian.noticlaw.ui.components.NavigationGroup
 import dev.ian.noticlaw.ui.components.NavigationRow
 import dev.ian.noticlaw.ui.components.SectionCard
 import dev.ian.noticlaw.ui.components.SwitchRow
+import dev.ian.noticlaw.ui.onboarding.OnboardingStore
+import dev.ian.noticlaw.ui.onboarding.PermissionGuide
+import dev.ian.noticlaw.ui.onboarding.PermissionStatusReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,6 +104,7 @@ private val isDevBuild = BuildConfig.DISTRIBUTION == "dev"
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onOpenPermissions: () -> Unit,
     viewModel: SettingsViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -108,6 +116,7 @@ fun SettingsScreen(
     val forwardConfig by viewModel.forwardConfig.collectAsState()
     val forwardTestState by viewModel.forwardTestState.collectAsState()
     val remoteActive = RoutingAnalyzer.isRemoteActive(remoteAiConfig)
+    val permissionProgress = remember(context) { permissionProgress(context) }
 
     BackHandler(enabled = page != null) { page = null }
 
@@ -160,7 +169,13 @@ fun SettingsScreen(
                             R.string.settings_privacy_local
                         }
                     ),
-                    onOpen = { page = it }
+                    permissionsSummary = stringResource(
+                        R.string.settings_permissions_summary,
+                        permissionProgress.first,
+                        permissionProgress.second
+                    ),
+                    onOpen = { page = it },
+                    onOpenPermissions = onOpenPermissions
                 )
                 SettingsPage.APPS -> AppsPage(
                     ruleSettings = ruleSettings,
@@ -206,9 +221,19 @@ private fun SettingsHub(
     modelSummary: String,
     forwardSummary: String,
     privacySummary: String,
-    onOpen: (SettingsPage) -> Unit
+    permissionsSummary: String,
+    onOpen: (SettingsPage) -> Unit,
+    onOpenPermissions: () -> Unit
 ) {
     SettingsPageColumn {
+        NavigationGroup {
+            NavigationRow(
+                icon = ImageVector.vectorResource(R.drawable.ic_shield_check),
+                title = stringResource(R.string.settings_permissions_title),
+                summary = permissionsSummary,
+                onClick = onOpenPermissions
+            )
+        }
         NavigationGroup {
             NavigationRow(
                 icon = Icons.Default.Notifications,
@@ -248,6 +273,17 @@ private fun SettingsHub(
             color = MaterialTheme.colorScheme.outline
         )
     }
+}
+
+/** Satisfied and total permission onboarding steps. */
+private fun permissionProgress(context: Context): Pair<Int, Int> {
+    val steps = PermissionGuide.applicableSteps(Build.VERSION.SDK_INT)
+    val satisfied = PermissionGuide.satisfiedCount(
+        steps,
+        PermissionStatusReader.granted(context),
+        OnboardingStore(context.applicationContext).acknowledged()
+    )
+    return satisfied to steps.size
 }
 
 // ── Monitored apps ──────────────────────────────────────────

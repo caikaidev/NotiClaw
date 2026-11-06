@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lets the onboarding flow show the system "stop optimizing battery" prompt so the
+         notification listener is not suspended while the screen is off. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Only used by user-enabled conditional forwarding (Bark / Webhook / Telegram)
          and the optional cloud model in dev builds. Nothing is sent until the user
          turns forwarding on and acknowledges the risk. -->

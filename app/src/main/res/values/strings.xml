@@ -173,4 +173,39 @@
     <string name="forward_min_away_desc">Counts from when the screen last turned off without being unlocked again.</string>
     <string name="forward_status_skipped">Not forwarded</string>
 
+    <!-- Permission onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_required">Required</string>
+    <string name="onboarding_recommended">Recommended</string>
+    <string name="onboarding_allow">Allow</string>
+    <string name="onboarding_open_settings">Go to settings</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_not_now">Not now</string>
+    <string name="onboarding_done_manual">I\'ve turned it on</string>
+    <string name="onboarding_open_again">Open settings again</string>
+    <string name="onboarding_granted">Turned on</string>
+    <string name="onboarding_not_set">Not set</string>
+    <string name="onboarding_access_title">Read notifications</string>
+    <string name="onboarding_access_desc">NotiClaw needs notification access to sort and filter what you receive. Everything is processed on this device.</string>
+    <string name="onboarding_access_hint">Find NotiClaw in the list and turn it on.</string>
+    <string name="onboarding_alerts_title">Send important alerts</string>
+    <string name="onboarding_alerts_desc">Lets NotiClaw re-alert you about messages that matter. Original notifications are always kept.</string>
+    <string name="onboarding_alerts_hint">Tap Allow in the system prompt.</string>
+    <string name="onboarding_battery_title">Ignore battery optimization</string>
+    <string name="onboarding_battery_desc">Stops the system from putting NotiClaw to sleep, so nothing is missed while the screen is off.</string>
+    <string name="onboarding_battery_hint">Choose Allow, or set NotiClaw to Don\'t optimize.</string>
+    <string name="onboarding_background_title">Run in the background</string>
+    <string name="onboarding_background_desc">Some phones close apps running in the background. Allow auto-start and background activity for NotiClaw.</string>
+    <string name="onboarding_background_hint">The name varies by phone: Auto-start, Background activity, or Battery usage set to Unrestricted.</string>
+    <string name="onboarding_lock_screen_title">Show on lock screen</string>
+    <string name="onboarding_lock_screen_desc">Lets NotiClaw\'s important alerts appear on the lock screen, so you see them without unlocking.</string>
+    <string name="onboarding_lock_screen_hint">Turn on Lock screen notifications or Show on lock screen.</string>
+    <string name="onboarding_finish_title">You\'re all set</string>
+    <string name="onboarding_finish_desc">NotiClaw is ready to keep your notifications in order.</string>
+    <string name="onboarding_finish_incomplete_title">Almost there</string>
+    <string name="onboarding_finish_incomplete_desc">Notification access is still off. NotiClaw can\'t work without it.</string>
+    <string name="onboarding_finish_hint">Tap an item to set it up again.</string>
+    <string name="onboarding_start">Start using NotiClaw</string>
+    <string name="settings_permissions_title">Permissions &amp; background</string>
+    <string name="settings_permissions_summary">%1$d of %2$d set up</string>
 </resources>

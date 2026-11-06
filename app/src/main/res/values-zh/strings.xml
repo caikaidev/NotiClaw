@@ -172,4 +172,39 @@
     <string name="forward_min_away_desc">从上次熄屏且之后没有再解锁开始计算。</string>
     <string name="forward_status_skipped">未转发</string>
 
+    <!-- 权限引导 -->
+    <string name="onboarding_skip">跳过</string>
+    <string name="onboarding_required">必需</string>
+    <string name="onboarding_recommended">推荐</string>
+    <string name="onboarding_allow">允许</string>
+    <string name="onboarding_open_settings">去设置</string>
+    <string name="onboarding_continue">继续</string>
+    <string name="onboarding_not_now">暂不设置</string>
+    <string name="onboarding_done_manual">我已开启</string>
+    <string name="onboarding_open_again">再次打开设置</string>
+    <string name="onboarding_granted">已开启</string>
+    <string name="onboarding_not_set">未设置</string>
+    <string name="onboarding_access_title">读取通知</string>
+    <string name="onboarding_access_desc">NotiClaw 需要通知使用权，才能整理和过滤你收到的通知。所有内容都在本机处理。</string>
+    <string name="onboarding_access_hint">在列表中找到 NotiClaw 并打开开关。</string>
+    <string name="onboarding_alerts_title">发送重要提醒</string>
+    <string name="onboarding_alerts_desc">让 NotiClaw 再次提醒你值得关注的消息。原始通知始终保留。</string>
+    <string name="onboarding_alerts_hint">在系统弹窗中点击“允许”。</string>
+    <string name="onboarding_battery_title">关闭电池优化</string>
+    <string name="onboarding_battery_desc">避免系统在熄屏后让 NotiClaw 休眠，以免漏掉通知。</string>
+    <string name="onboarding_battery_hint">选择“允许”，或将 NotiClaw 设为“不优化”。</string>
+    <string name="onboarding_background_title">允许后台运行</string>
+    <string name="onboarding_background_desc">部分手机会自动清理后台应用。请为 NotiClaw 允许自启动和后台活动。</string>
+    <string name="onboarding_background_hint">不同手机名称不同，常见为“自启动”“后台运行”，或将“耗电管理”设为“无限制”。</string>
+    <string name="onboarding_lock_screen_title">锁屏显示</string>
+    <string name="onboarding_lock_screen_desc">让 NotiClaw 的重要提醒显示在锁屏上，无需解锁即可看到。</string>
+    <string name="onboarding_lock_screen_hint">打开“锁屏通知”或“锁屏显示”。</string>
+    <string name="onboarding_finish_title">设置完成</string>
+    <string name="onboarding_finish_desc">NotiClaw 已准备就绪，开始帮你整理通知。</string>
+    <string name="onboarding_finish_incomplete_title">还差一步</string>
+    <string name="onboarding_finish_incomplete_desc">通知使用权尚未开启，NotiClaw 无法工作。</string>
+    <string name="onboarding_finish_hint">点按任一项可重新设置。</string>
+    <string name="onboarding_start">开始使用</string>
+    <string name="settings_permissions_title">权限与后台</string>
+    <string name="settings_permissions_summary">已设置 %1$d / %2$d 项</string>
 </resources>
