@@ -1,0 +1,141 @@
+app/build.gradle.kts
+  s_726753900573dc::t_885cb924c5883e 144
+  s_726753900573dc::t_3b4a5b759ebe06 46,53,60,133-136,143
+app/src/main/res/xml/data_extraction_rules.xml
+  s_726753900573dc::t_3b4a5b759ebe06 1,4-5,8-9,11
+app/src/main/java/dev/ian/noticlaw/service/NotiGatewayService.kt
+  s_726753900573dc::t_dc2c5656450f57 34-35
+  s_726753900573dc::t_c78c22d758b46d 107-117
+app/src/main/java/dev/ian/noticlaw/forward/ForwardAuditState.kt
+  s_726753900573dc::t_ad5c7c4061db20 7,63
+  s_726753900573dc::t_92a47d72984d97 1-6,8-62,64-78
+app/src/main/res/xml/backup_rules.xml
+  s_726753900573dc::t_3b4a5b759ebe06 1,3-7
+SECURITY.md
+  s_726753900573dc::t_dcc160c1186c3f 15-18,21-30,32-33
+app/src/main/java/dev/ian/noticlaw/forward/ForwardDeduplicator.kt
+  s_726753900573dc::t_92a47d72984d97 1-54
+app/src/main/java/dev/ian/noticlaw/forward/ForwardTarget.kt
+  s_726753900573dc::t_92a47d72984d97 1-74
+gradle/libs.versions.toml
+  s_726753900573dc::t_3b4a5b759ebe06 17-19,53-57
+  s_726753900573dc::t_b4978a62f05363 58
+app/src/dev/AndroidManifest.xml
+  s_726753900573dc::t_3b4a5b759ebe06 4-6,11-23
+  s_726753900573dc::t_52349ff728f5d4 7-10
+app/src/main/java/dev/ian/noticlaw/forward/ForwardModels.kt
+  s_726753900573dc::t_7f4650f5907d3f 19-37,39-40,47
+  s_726753900573dc::t_92a47d72984d97 1-18,38,41-46,48-83,86-137,140-143
+  s_6c6ceccdc7d9ba::t_3619e28fa527bf 84-85,138-139
+app/src/main/java/dev/ian/noticlaw/service/NotificationProcessor.kt
+  s_726753900573dc::t_dc2c5656450f57 13-15,22-23,73-83,85,118-120,125-142
+  s_726753900573dc::t_363b462f1cda95 143
+app/src/main/java/dev/ian/noticlaw/forward/SmsNotifications.kt
+  s_726753900573dc::t_b3c8eedf215f6d 1-47
+app/src/main/java/dev/ian/noticlaw/forward/ForwardSender.kt
+  s_726753900573dc::t_92a47d72984d97 1-62
+app/src/main/java/dev/ian/noticlaw/data/local/AuditLogDao.kt
+  s_726753900573dc::t_dc2c5656450f57 14-19
+app/src/main/java/dev/ian/noticlaw/ui/settings/SettingsViewModel.kt
+  s_726753900573dc::t_cdaa26c6029826 15-22,75-77,226-261,263-276,310-314
+  s_726753900573dc::t_15d375964c149e 262
+  s_726753900573dc::t_74aa4df16cb208 315-316
+app/src/main/java/dev/ian/noticlaw/forward/DeviceStateChecker.kt
+  s_726753900573dc::t_92a47d72984d97 1-26
+  s_726753900573dc::t_2fd144308a5791 27-29
+  s_726753900573dc::t_7d218c5b8e7a93 30-139
+app/src/dev/java/dev/ian/noticlaw/forward/sms/SmsReceiver.kt
+  s_726753900573dc::t_dc2c5656450f57 1-49
+app/src/test/java/dev/ian/noticlaw/forward/ForwardSenderTest.kt
+  s_726753900573dc::t_885cb924c5883e 1-48
+app/src/test/java/dev/ian/noticlaw/forward/ForwardTargetTest.kt
+  s_726753900573dc::t_885cb924c5883e 1-62
+app/src/test/java/dev/ian/noticlaw/forward/ForwardCoordinatorTest.kt
+  s_726753900573dc::t_885cb924c5883e 1-20,23-39,41-124
+  s_726753900573dc::t_56b1df0cee8416 21-22
+  s_726753900573dc::t_43a66f3821b635 40
+README.md
+  s_726753900573dc::t_7f4650f5907d3f 107-109
+  s_726753900573dc::t_dcc160c1186c3f 13-15,27-28,100-106,110-127,130-132,134-136,138-139
+app/src/main/java/dev/ian/noticlaw/forward/ForwardCoordinator.kt
+  s_726753900573dc::t_b3c8eedf215f6d 1-45,47-54
+  s_726753900573dc::t_e72d990dabc44d 46
+app/src/main/java/dev/ian/noticlaw/forward/ForwardWorker.kt
+  s_726753900573dc::t_b3c8eedf215f6d 1-84
+app/src/test/java/dev/ian/noticlaw/forward/ForwardRuleMatcherTest.kt
+  s_726753900573dc::t_885cb924c5883e 1-95,124
+  s_726753900573dc::t_8b703a4a49f5fc 96-123
+app/src/test/java/dev/ian/noticlaw/forward/ForwardTestSupport.kt
+  s_726753900573dc::t_885cb924c5883e 1-22
+  s_726753900573dc::t_4c1a7dedebda31 23-25
+  s_726753900573dc::t_0111321bd0897e 26-28
+app/src/main/java/dev/ian/noticlaw/domain/analyzer/AnalysisResult.kt
+  s_726753900573dc::t_dc2c5656450f57 27-28
+app/src/main/java/dev/ian/noticlaw/domain/notification/NormalizedNotification.kt
+  s_726753900573dc::t_b3c8eedf215f6d 88-90
+app/src/main/java/dev/ian/noticlaw/forward/ForwardAuditRecorder.kt
+  s_726753900573dc::t_b3c8eedf215f6d 1-30
+app/src/main/AndroidManifest.xml
+  s_726753900573dc::t_3b4a5b759ebe06 6-9
+app/src/main/java/dev/ian/noticlaw/forward/ForwardRuleMatcher.kt
+  s_726753900573dc::t_7f4650f5907d3f 12,16-21
+  s_726753900573dc::t_92a47d72984d97 1-11,13-15,22-30
+app/src/main/java/dev/ian/noticlaw/forward/ForwardConfigStore.kt
+  s_726753900573dc::t_7f4650f5907d3f 38,61-63,116
+  s_726753900573dc::t_b3c8eedf215f6d 1-37,39-60,64-115,117-128
+app/src/main/java/dev/ian/noticlaw/forward/ForwardScheduler.kt
+  s_726753900573dc::t_b3c8eedf215f6d 1-42
+  s_726753900573dc::t_063f2c2ee6e7a2 43-45
+  s_726753900573dc::t_23cba6e378ad03 46-48
+app/src/dev/java/dev/ian/noticlaw/forward/sms/SimUtils.kt
+  s_726753900573dc::t_dc2c5656450f57 1-35
+app/src/main/java/dev/ian/noticlaw/data/local/AuditLogEntity.kt
+  s_726753900573dc::t_dc2c5656450f57 29-31
+app/src/main/java/dev/ian/noticlaw/NotiClawApp.kt
+  s_726753900573dc::t_dc2c5656450f57 20-21,23-34,42,66-77,128-140,151-158
+  s_726753900573dc::t_ec2f0f3a278c50 159
+app/src/main/java/dev/ian/noticlaw/privacy/DataEgressPolicy.kt
+  s_726753900573dc::t_dc2c5656450f57 9-10,20-21,30-31
+app/src/main/java/dev/ian/noticlaw/forward/ForwardWorkData.kt
+  s_726753900573dc::t_b3c8eedf215f6d 1-53
+  s_726753900573dc::t_cf30dfba75e5e2 54-55
+app/src/test/java/dev/ian/noticlaw/forward/ForwardAuditStateTest.kt
+  s_726753900573dc::t_885cb924c5883e 1-42
+app/src/main/java/dev/ian/noticlaw/domain/action/ActionEngine.kt
+  s_726753900573dc::t_dc2c5656450f57 50-52
+app/src/test/java/dev/ian/noticlaw/forward/ForwardDeduplicatorTest.kt
+  s_726753900573dc::t_885cb924c5883e 1-53
+app/src/main/java/dev/ian/noticlaw/forward/ForwardConfig.kt
+  s_726753900573dc::t_b3c8eedf215f6d 1-55
+app/src/test/java/dev/ian/noticlaw/privacy/DataEgressPolicyTest.kt
+  s_726753900573dc::t_885cb924c5883e 61-84
+app/src/test/java/dev/ian/noticlaw/forward/DeviceStateCheckerTest.kt
+  s_726753900573dc::t_885cb924c5883e 1-117
+app/src/main/java/dev/ian/noticlaw/data/local/NotiClawDatabase.kt
+  s_726753900573dc::t_dc2c5656450f57 12,31,109-113
+  s_726753900573dc::t_49d5f201f93ab7 114-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bc2b9654dd0a616aa5170f927cdd3a876862314c",
+  "prompts": {},
+  "sessions": {
+    "s_6c6ceccdc7d9ba": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5038981cffeDAotsQuc34HKgZ",
+        "model": "unknown"
+      },
+      "human_author": "caikai <18942334641@163.com>"
+    },
+    "s_726753900573dc": {
+      "agent_id": {
+        "tool": "droid",
+        "id": "2db1f640-ea47-447b-b63f-a3d8694f731e",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "caikai <18942334641@163.com>"
+    }
+  }
+}
