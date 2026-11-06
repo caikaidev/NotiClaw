@@ -61,6 +61,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.graphics.drawable.toBitmap
 import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ai.local.ModelBackendPreference
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.privacy.PrivacyStatus
 import dev.ian.noticlaw.NotiClawApp
@@ -87,6 +88,7 @@ fun SettingsScreen(
     var showAppPicker by remember { mutableStateOf(false) }
     val ruleSettings by viewModel.ruleSettings.collectAsState()
     val modelBackendStatus by viewModel.modelBackendStatus.collectAsState()
+    val modelBackendPreference by viewModel.modelBackendPreference.collectAsState()
     val modelTestState by viewModel.modelTestState.collectAsState()
     val remoteAiConfig by viewModel.remoteAiConfig.collectAsState()
     val remoteTestState by viewModel.remoteTestState.collectAsState()
@@ -214,6 +216,31 @@ fun SettingsScreen(
                     text = stringResource(R.string.model_backend_fallback, reason),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.force_cpu_title),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.force_cpu_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = modelBackendPreference == ModelBackendPreference.CPU,
+                    onCheckedChange = { forceCpu ->
+                        viewModel.setModelBackendPreference(
+                            if (forceCpu) ModelBackendPreference.CPU else ModelBackendPreference.AUTO
+                        )
+                    },
+                    enabled = modelTestState !is ModelTestState.Running
                 )
             }
             Button(

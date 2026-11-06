@@ -72,6 +72,8 @@
     <string name="model_backend_status">Execution backend: %1$s · %2$s</string>
     <string name="model_backend_not_selected">not selected</string>
     <string name="model_backend_fallback">GPU fallback: %1$s</string>
+    <string name="force_cpu_title">Run on CPU only</string>
+    <string name="force_cpu_description">Skip the GPU. Slower, but more stable on devices where the GPU fails.</string>
     <string name="model_test_backend">Test backend: %1$s</string>
     <string name="monitored_apps_title">Monitored apps</string>
     <string name="apps_selected_count">%1$d of %2$d apps selected</string>

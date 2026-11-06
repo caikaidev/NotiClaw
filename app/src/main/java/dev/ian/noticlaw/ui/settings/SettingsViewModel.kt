@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ian.noticlaw.NotiClawApp
+import dev.ian.noticlaw.ai.local.ModelBackendPreference
 import dev.ian.noticlaw.ai.local.ModelBackendStatus
 import dev.ian.noticlaw.ai.local.ModelHealthCheckResult
 import dev.ian.noticlaw.ai.local.ModelHealthChecker
@@ -58,6 +59,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _remoteTestState = MutableStateFlow<RemoteTestState>(RemoteTestState.Idle)
 
     val modelBackendStatus: StateFlow<ModelBackendStatus> = app.localModelEngine.backendStatus
+    val modelBackendPreference: StateFlow<ModelBackendPreference> =
+        app.localModelEngine.backendPreference
     val modelTestState: StateFlow<ModelTestState> = _modelTestState.asStateFlow()
     val remoteAiConfig: StateFlow<RemoteAiConfig> = app.remoteAiConfigStore.config
     val remoteTestState: StateFlow<RemoteTestState> = _remoteTestState.asStateFlow()
@@ -107,6 +110,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             packageName,
             rule.trim().length
         )
+    }
+
+    fun setModelBackendPreference(preference: ModelBackendPreference) {
+        viewModelScope.launch {
+            app.localModelEngine.setBackendPreference(preference)
+            resetModelTest()
+        }
     }
 
     fun testLocalModel() {

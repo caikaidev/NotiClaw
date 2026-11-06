@@ -53,7 +53,27 @@ class AndroidLiteRtEngine(
     private var initializedModelPath: String? = null
     private var initializedBackend: ModelExecutionBackend? = null
 
+    private val _backendPreference = MutableStateFlow(
+        preferences.getString(KEY_PREFERENCE, null)
+            ?.let { runCatching { ModelBackendPreference.valueOf(it) }.getOrNull() }
+            ?: ModelBackendPreference.AUTO
+    )
+
     val backendStatus: StateFlow<ModelBackendStatus> = _backendStatus.asStateFlow()
+    val backendPreference: StateFlow<ModelBackendPreference> = _backendPreference.asStateFlow()
+
+    suspend fun setBackendPreference(preference: ModelBackendPreference) {
+        generationMutex.withLock {
+            if (_backendPreference.value == preference) {
+                return
+            }
+            preferences.edit { putString(KEY_PREFERENCE, preference.name) }
+            _backendPreference.value = preference
+            closeInitializedEngine()
+            _backendStatus.value = ModelBackendStatus()
+            Timber.i("event=model_backend_preference_changed preference=%s", preference)
+        }
+    }
 
     override val isReady: Boolean
         get() = modelManager.activeModel() != null
@@ -204,7 +224,7 @@ class AndroidLiteRtEngine(
     }
 
     private fun backendCandidates(model: LocalModelInfo): List<ModelExecutionBackend> =
-        ModelBackendPolicy.candidates(cachedBackend(model))
+        ModelBackendPolicy.candidates(cachedBackend(model), _backendPreference.value)
 
     private fun cachedBackend(model: LocalModelInfo): ModelExecutionBackend? {
         if (
@@ -249,6 +269,7 @@ class AndroidLiteRtEngine(
         const val KEY_MODEL_FILE = "model_file"
         const val KEY_BUILD_FINGERPRINT = "build_fingerprint"
         const val KEY_BACKEND = "backend"
+        const val KEY_PREFERENCE = "backend_preference"
         val CONVERSATION_CONFIG = ConversationConfig(
             samplerConfig = SamplerConfig(
                 topK = 1,

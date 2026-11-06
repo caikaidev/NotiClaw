@@ -72,6 +72,8 @@
     <string name="model_backend_status">执行后端：%1$s · %2$s</string>
     <string name="model_backend_not_selected">尚未选择</string>
     <string name="model_backend_fallback">GPU 降级原因：%1$s</string>
+    <string name="force_cpu_title">仅使用 CPU 运行</string>
+    <string name="force_cpu_description">不使用 GPU。速度较慢，但在 GPU 不稳定的设备上更可靠。</string>
     <string name="model_test_backend">测试后端：%1$s</string>
     <string name="monitored_apps_title">受监控的应用</string>
     <string name="apps_selected_count">已选择 %1$d / %2$d 个应用</string>

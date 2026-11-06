@@ -1,14 +1,25 @@
 package dev.ian.noticlaw.ai.local
 
+enum class ModelBackendPreference {
+    AUTO,
+    CPU
+}
+
 internal object ModelBackendPolicy {
     fun candidates(
-        cachedBackend: ModelExecutionBackend?
-    ): List<ModelExecutionBackend> = when (cachedBackend) {
-        ModelExecutionBackend.CPU -> listOf(ModelExecutionBackend.CPU)
-        ModelExecutionBackend.GPU,
-        null -> listOf(
+        cachedBackend: ModelExecutionBackend?,
+        preference: ModelBackendPreference = ModelBackendPreference.AUTO
+    ): List<ModelExecutionBackend> {
+        if (preference == ModelBackendPreference.CPU) {
+            return listOf(ModelExecutionBackend.CPU)
+        }
+        return when (cachedBackend) {
+            ModelExecutionBackend.CPU -> listOf(ModelExecutionBackend.CPU)
             ModelExecutionBackend.GPU,
-            ModelExecutionBackend.CPU
-        )
+            null -> listOf(
+                ModelExecutionBackend.GPU,
+                ModelExecutionBackend.CPU
+            )
+        }
     }
 }

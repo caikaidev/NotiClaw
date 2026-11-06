@@ -21,6 +21,14 @@ class ModelBackendPolicyTest {
     }
 
     @Test
+    fun cpuPreferenceNeverTriesGpu() {
+        assertEquals(
+            listOf(ModelExecutionBackend.CPU),
+            ModelBackendPolicy.candidates(ModelExecutionBackend.GPU, ModelBackendPreference.CPU)
+        )
+    }
+
+    @Test
     fun cachedCpuSkipsKnownFailingGpu() {
         assertEquals(
             listOf(ModelExecutionBackend.CPU),
