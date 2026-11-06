@@ -1,0 +1,19 @@
+.gitignore
+  s_85ae61b29bdf03::t_8ed9581ca4d4e0 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "329d1e5ecebb4f68f39b38b3431d6dcc444cb1c3",
+  "prompts": {},
+  "sessions": {
+    "s_85ae61b29bdf03": {
+      "agent_id": {
+        "tool": "droid",
+        "id": "f316a4a5-5505-461f-a6ae-1195c4bd2bf0",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "caikai <18942334641@163.com>"
+    }
+  }
+}
