@@ -11,8 +11,8 @@ rules first, and uses an imported on-device model for ambiguous cases. It keeps
 the original notification whenever content or model output is not reliable.
 
 All variants declare `android.permission.INTERNET`, used only by the optional,
-off-by-default conditional forwarding feature (see below). The OSS and Play
-variants do not use remote AI and no variant includes telemetry.
+off-by-default conditional forwarding feature (see below). The OSS variant does
+not use remote AI and no variant includes telemetry.
 
 ## Current status
 
@@ -20,14 +20,13 @@ variants do not use remote AI and no variant includes telemetry.
 |---|---|---|
 | Notification capture | Implemented | `NotificationListenerService`, standard fields, MessagingStyle, media metadata, redaction and truncation signals |
 | Local persistence | Implemented | Raw notification records and decision audit logs in Room |
-| Rule configuration | Implemented | Select up to three monitored apps and save one semantic rule per app |
+| Rule configuration | Implemented | Monitor unlimited apps and save one semantic rule per app — completely free with no tier limits |
 | Local AI pipeline | Prototype implemented | LiteRT-LM model import, prompt generation, serialized inference, structured response parsing and timeout fallback |
 | Safety controls | Implemented | Rules run before AI, low-quality observations fail open, model failures keep the source notification, model auto-dismiss is disabled |
 | Notification actions | Partial | Keep and high-priority re-notify are wired; automatic model-driven dismissal is intentionally disabled |
 | Conditional forwarding | Implemented | Rule-based forwarding of SMS/notifications to Bark, Webhook or Telegram; off by default, WorkManager retries, per-target audit status |
-| Privacy variants | Implemented | `oss` and `play` have no remote AI; the `dev` variant adds the cloud model and SMS broadcast capture |
-| Distribution | Partial | Build variants and entitlement abstraction exist; Play Billing and release packaging are not implemented |
-| Validation | Partial | OSS unit tests pass; device compatibility, benchmark coverage and end-to-end instrumentation still need work |
+| Privacy variants | Implemented | `oss` has no remote AI; the `dev` variant adds the cloud model and SMS broadcast capture |
+| Validation | Partial | OSS and dev unit tests pass; device compatibility, benchmark coverage and end-to-end instrumentation still need work |
 
 NotiClaw does not currently bundle a model. A compatible `.litertlm` model must
 be imported by the user. No model should be redistributed until its license is
@@ -147,7 +146,6 @@ See [SECURITY.md](SECURITY.md) for reporting and security boundaries.
 - Local model compatibility and performance depend on the device and model.
 - Automatic model-driven notification dismissal is disabled.
 - Custom `RemoteViews` extraction is best effort.
-- Play purchase and restore flows are not implemented.
 - Instrumentation and broad real-device compatibility testing are incomplete.
 
 ## Contributing

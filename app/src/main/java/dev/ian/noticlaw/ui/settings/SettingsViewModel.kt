@@ -45,7 +45,6 @@ data class RuleSettingsUiState(
     val apps: List<AppRuleUiState> = emptyList(),
     val availableApps: List<AppRuleUiState> = emptyList(),
     val monitoredCount: Int = 0,
-    val maximumApps: Int = 3,
     val isAppListLoading: Boolean = false
 )
 
@@ -78,9 +77,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val ruleSettings: StateFlow<RuleSettingsUiState> = combine(
         app.database.rawNotificationDao().getPackageStats(),
         repository.configuration,
-        app.entitlementProvider.entitlement,
         appCatalog
-    ) { packages, configuration, entitlement, catalog ->
+    ) { packages, configuration, catalog ->
         val availableApps = buildAppRuleStates(
             launchableApps = catalog.apps,
             capturedPackages = packages,
@@ -90,7 +88,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             apps = availableApps.filter { it.monitored || it.capturedCount > 0 },
             availableApps = availableApps,
             monitoredCount = configuration.monitoredPackages.size,
-            maximumApps = entitlement.maxMonitoredApps,
             isAppListLoading = catalog.loading
         )
     }.stateIn(
@@ -99,19 +96,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         initialValue = RuleSettingsUiState()
     )
 
-    fun setMonitored(packageName: String, monitored: Boolean): Boolean {
-        val updated = repository.setMonitored(
+    fun setMonitored(packageName: String, monitored: Boolean) {
+        repository.setMonitored(
             packageName = packageName,
-            monitored = monitored,
-            maximumApps = ruleSettings.value.maximumApps
+            monitored = monitored
         )
         Timber.i(
-            "event=monitoring_changed package=%s monitored=%s applied=%s",
+            "event=monitoring_changed package=%s monitored=%s",
             packageName,
-            monitored,
-            updated
+            monitored
         )
-        return updated
     }
 
     fun saveRule(packageName: String, rule: String) {

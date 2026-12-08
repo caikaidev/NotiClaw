@@ -22,7 +22,7 @@ class SecurityBoundariesTest {
     fun flavorBuildConfigEnforcesPrivacyBoundaries() {
         assertFalse("Telemetry must be disabled in all flavors", BuildConfig.TELEMETRY_ENABLED)
         when (BuildConfig.DISTRIBUTION) {
-            "oss", "play" -> {
+            "oss" -> {
                 assertFalse("Remote AI must be disabled in ${BuildConfig.DISTRIBUTION}", BuildConfig.REMOTE_AI_ENABLED)
                 assertFalse("SMS broadcast must be disabled in ${BuildConfig.DISTRIBUTION}", BuildConfig.SMS_BROADCAST_ENABLED)
             }
@@ -37,21 +37,13 @@ class SecurityBoundariesTest {
     @Test
     fun smsPermissionsAreIsolatedToDevManifest() {
         val mainManifest = appFile("src/main/AndroidManifest.xml").readText()
-        val playManifest = appFile("src/play/AndroidManifest.xml").readText()
         val devManifest = appFile("src/dev/AndroidManifest.xml").readText()
 
-        for ((label, text) in listOf("main" to mainManifest, "play" to playManifest)) {
-            assertFalse("$label manifest must not declare RECEIVE_SMS", text.contains("RECEIVE_SMS"))
-            assertFalse("$label manifest must not declare READ_PHONE_STATE", text.contains("READ_PHONE_STATE"))
-        }
+        assertFalse("main manifest must not declare RECEIVE_SMS", mainManifest.contains("RECEIVE_SMS"))
+        assertFalse("main manifest must not declare READ_PHONE_STATE", mainManifest.contains("READ_PHONE_STATE"))
         assertTrue(devManifest.contains("android.permission.RECEIVE_SMS"))
         assertTrue(devManifest.contains("android.permission.READ_PHONE_STATE"))
         assertTrue(devManifest.contains("android.permission.BROADCAST_SMS"))
-        assertTrue(
-            "Play manifest must strip REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
-            playManifest.contains("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS") &&
-                playManifest.contains("tools:node=\"remove\"")
-        )
     }
 
     @Test
@@ -192,7 +184,6 @@ class SecurityBoundariesTest {
         val sourceRoots = listOf(
             File(appDir(), "src/main"),
             File(appDir(), "src/dev"),
-            File(appDir(), "src/play"),
             File(appDir(), "src/test")
         ).filter(File::exists)
 

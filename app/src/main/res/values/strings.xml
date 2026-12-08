@@ -62,7 +62,7 @@
     <string name="force_cpu_description">Skip the GPU. Slower, but more stable on devices where the GPU fails.</string>
     <string name="model_test_backend">Test backend: %1$s</string>
     <string name="monitored_apps_title">Monitored apps</string>
-    <string name="apps_selected_count">%1$d of %2$d apps selected</string>
+    <string name="apps_selected_count">%1$d apps monitored</string>
     <string name="choose_apps">Choose apps</string>
     <string name="app_list_disclosure_title">Show apps on this device?</string>
     <string name="app_list_disclosure_message">To let you choose apps before they send a notification, NotiClaw will read the names, icons, and package names of apps that can be launched. This list is used only on this device and is never uploaded.</string>
@@ -73,7 +73,6 @@
     <string name="no_apps_configured">No apps selected yet. Choose an app now, or previously captured apps will appear here.</string>
     <string name="no_apps_available">No launchable or previously captured apps were found.</string>
     <string name="no_apps_match_search">No apps match your search.</string>
-    <string name="free_tier_limit_format">Free tier supports %1$d monitored apps.</string>
     <string name="rule_label">What deserves attention?</string>
     <string name="rule_placeholder">Messages requiring an immediate reply are HIGH</string>
     <string name="save_rule">Save rule</string>
@@ -83,6 +82,11 @@
     <string name="audit_log_title">Activity</string>
     <string name="no_logs_title">No logs yet</string>
     <string name="no_logs_desc">Processed notifications will appear here</string>
+    <string name="audit_filter_all">All</string>
+    <string name="audit_filter_high">Important</string>
+    <string name="audit_filter_forwarded">Forwarded</string>
+    <string name="audit_empty_filter_title">No matching records</string>
+    <string name="audit_empty_filter_desc">Try switching the filter above.</string>
     <string name="audit_ai_skipped">AI skipped: %1$s</string>
     <string name="export_support_bundle">Export</string>
     <string name="exporting_support_bundle">Exporting…</string>
@@ -146,6 +150,7 @@
         <item quantity="other">Watching %1$d apps</item>
     </plurals>
     <string name="home_status_no_apps">Choose which apps to watch to get started.</string>
+    <string name="home_monitored_apps_summary">Watching %1$d apps · Tap to manage rules</string>
     <string name="audit_log_summary">How each notification was handled</string>
     <string name="settings_model_title">AI model</string>
     <string name="settings_model_none">No model imported</string>

@@ -62,7 +62,7 @@
     <string name="force_cpu_description">不使用 GPU。速度较慢，但在 GPU 不稳定的设备上更可靠。</string>
     <string name="model_test_backend">测试后端：%1$s</string>
     <string name="monitored_apps_title">受监控的应用</string>
-    <string name="apps_selected_count">已选择 %1$d / %2$d 个应用</string>
+    <string name="apps_selected_count">已监控 %1$d 个应用</string>
     <string name="choose_apps">选择应用</string>
     <string name="app_list_disclosure_title">显示本机应用？</string>
     <string name="app_list_disclosure_message">为了让你在应用发送通知前完成选择，NotiClaw 将读取可启动应用的名称、图标和包名。列表仅在本机使用，绝不会上传。</string>
@@ -73,7 +73,6 @@
     <string name="no_apps_configured">尚未选择应用。你可以立即选择，之后捕获到的应用也会显示在这里。</string>
     <string name="no_apps_available">未找到可启动或曾经捕获到通知的应用。</string>
     <string name="no_apps_match_search">没有符合搜索条件的应用。</string>
-    <string name="free_tier_limit_format">免费版本最多支持监控 %1$d 个应用。</string>
     <string name="rule_label">哪些通知值得关注？</string>
     <string name="rule_placeholder">需要立即回复的消息标记为 HIGH</string>
     <string name="save_rule">保存规则</string>
@@ -83,6 +82,11 @@
     <string name="audit_log_title">处理记录</string>
     <string name="no_logs_title">暂无日志</string>
     <string name="no_logs_desc">已处理的通知将显示在此处</string>
+    <string name="audit_filter_all">全部</string>
+    <string name="audit_filter_high">重要</string>
+    <string name="audit_filter_forwarded">已转发</string>
+    <string name="audit_empty_filter_title">没有匹配的记录</string>
+    <string name="audit_empty_filter_desc">试试切换上方的筛选条件。</string>
     <string name="audit_ai_skipped">已跳过 AI 分析：%1$s</string>
     <string name="export_support_bundle">导出</string>
     <string name="exporting_support_bundle">正在导出…</string>
@@ -145,6 +149,7 @@
         <item quantity="other">正在守护 %1$d 个应用</item>
     </plurals>
     <string name="home_status_no_apps">选择要守护的应用即可开始。</string>
+    <string name="home_monitored_apps_summary">正在守护 %1$d 个应用 · 点击管理规则</string>
     <string name="audit_log_summary">查看每条通知的处理结果</string>
     <string name="settings_model_title">AI 模型</string>
     <string name="settings_model_none">未导入模型</string>

@@ -10,9 +10,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -30,8 +34,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -41,6 +47,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumTopAppBar
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -48,9 +56,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,15 +67,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.NotiClawApp
@@ -77,25 +92,35 @@ import dev.ian.noticlaw.ai.local.ModelBackendPreference
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.privacy.PrivacyStatus
 import dev.ian.noticlaw.ui.components.AppIcon
+import dev.ian.noticlaw.ui.components.ExpandableSection
 import dev.ian.noticlaw.ui.components.GroupDivider
 import dev.ian.noticlaw.ui.components.HintText
 import dev.ian.noticlaw.ui.components.NavigationGroup
 import dev.ian.noticlaw.ui.components.NavigationRow
 import dev.ian.noticlaw.ui.components.SectionCard
 import dev.ian.noticlaw.ui.components.SwitchRow
+import dev.ian.noticlaw.ui.components.Tag
 import dev.ian.noticlaw.ui.onboarding.OnboardingStore
 import dev.ian.noticlaw.ui.onboarding.PermissionGuide
 import dev.ian.noticlaw.ui.onboarding.PermissionStatusReader
+import dev.ian.noticlaw.ui.theme.NotiClawMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-private enum class SettingsPage(@param:StringRes val titleRes: Int) {
-    APPS(R.string.monitored_apps_title),
-    MODEL(R.string.settings_model_title),
-    FORWARD(R.string.forward_section_title),
-    PRIVACY(R.string.settings_privacy_title)
+private enum class SettingsPage(
+    val key: String,
+    @param:StringRes val titleRes: Int
+) {
+    APPS("apps", R.string.monitored_apps_title),
+    MODEL("model", R.string.settings_model_title),
+    FORWARD("forward", R.string.forward_section_title),
+    PRIVACY("privacy", R.string.settings_privacy_title);
+
+    companion object {
+        fun fromKey(key: String?): SettingsPage? = entries.firstOrNull { it.key == key }
+    }
 }
 
 private val isDevBuild = BuildConfig.DISTRIBUTION == "dev"
@@ -105,99 +130,126 @@ private val isDevBuild = BuildConfig.DISTRIBUTION == "dev"
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenPermissions: () -> Unit,
+    initialPageKey: String? = null,
     viewModel: SettingsViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as NotiClawApp
-    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val initialPage = remember(initialPageKey) { SettingsPage.fromKey(initialPageKey) }
+    var page by rememberSaveable { mutableStateOf(initialPage) }
     var activeModel by remember { mutableStateOf(app.modelManager.activeModel()) }
-    val ruleSettings by viewModel.ruleSettings.collectAsState()
-    val remoteAiConfig by viewModel.remoteAiConfig.collectAsState()
-    val forwardConfig by viewModel.forwardConfig.collectAsState()
-    val forwardTestState by viewModel.forwardTestState.collectAsState()
+    val ruleSettings by viewModel.ruleSettings.collectAsStateWithLifecycle()
+    val remoteAiConfig by viewModel.remoteAiConfig.collectAsStateWithLifecycle()
+    val forwardConfig by viewModel.forwardConfig.collectAsStateWithLifecycle()
+    val forwardTestState by viewModel.forwardTestState.collectAsStateWithLifecycle()
     val remoteActive = RoutingAnalyzer.isRemoteActive(remoteAiConfig)
     val permissionProgress = remember(context) { permissionProgress(context) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    BackHandler(enabled = page != null) { page = null }
+    val canReturnToHub = page != null && initialPage == null
+    BackHandler(enabled = canReturnToHub) { page = null }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
+            MediumTopAppBar(
                 title = {
-                    Text(stringResource(page?.titleRes ?: R.string.settings))
+                    AnimatedContent(
+                        targetState = page?.titleRes ?: R.string.settings,
+                        transitionSpec = {
+                            fadeIn(NotiClawMotion.effectsDefault()) togetherWith
+                                fadeOut(NotiClawMotion.effectsFast())
+                        },
+                        label = "settings_title"
+                    ) { titleRes ->
+                        Text(stringResource(titleRes))
+                    }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { if (page != null) page = null else onBack() }) {
+                    IconButton(
+                        onClick = { if (canReturnToHub) page = null else onBack() },
+                        modifier = Modifier.testTag("settings_back_button")
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back)
                         )
                     }
-                }
+                },
+                scrollBehavior = scrollBehavior
             )
         }
     ) { innerPadding ->
-        AnimatedContent(
-            targetState = page,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding),
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "settings_page"
-        ) { current ->
-            when (current) {
-                null -> SettingsHub(
-                    monitoredSummary = stringResource(
-                        R.string.apps_selected_count,
-                        ruleSettings.monitoredCount,
-                        ruleSettings.maximumApps
-                    ),
-                    modelSummary = when {
-                        remoteActive -> stringResource(R.string.status_model_cloud)
-                        else -> activeModel?.file?.name
-                            ?: stringResource(R.string.settings_model_none)
-                    },
-                    forwardSummary = stringResource(
-                        if (forwardConfig.enabled) R.string.status_enabled else R.string.status_disabled
-                    ),
-                    privacySummary = stringResource(
-                        if (forwardConfig.enabled || remoteActive) {
-                            R.string.settings_privacy_egress_on
-                        } else {
-                            R.string.settings_privacy_local
-                        }
-                    ),
-                    permissionsSummary = stringResource(
-                        R.string.settings_permissions_summary,
-                        permissionProgress.first,
-                        permissionProgress.second
-                    ),
-                    onOpen = { page = it },
-                    onOpenPermissions = onOpenPermissions
-                )
-                SettingsPage.APPS -> AppsPage(
-                    ruleSettings = ruleSettings,
-                    viewModel = viewModel
-                )
-                SettingsPage.MODEL -> ModelPage(
-                    activeModel = activeModel,
-                    onModelImported = { activeModel = it },
-                    viewModel = viewModel
-                )
-                SettingsPage.FORWARD -> SettingsPageColumn {
-                    ForwardSettingsSection(
-                        config = forwardConfig,
-                        testState = forwardTestState,
-                        onSave = viewModel::saveForwardConfig,
-                        onTest = viewModel::testForward
+            contentAlignment = Alignment.TopCenter
+        ) {
+            AnimatedContent(
+                targetState = page,
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxSize(),
+                transitionSpec = {
+                    val enteringSubPage = targetState != null && initialState == null
+                    NotiClawMotion.sharedAxisXTransform(forward = enteringSubPage)
+                },
+                label = "settings_page"
+            ) { current ->
+                when (current) {
+                    null -> SettingsHub(
+                        monitoredSummary = stringResource(
+                            R.string.apps_selected_count,
+                            ruleSettings.monitoredCount
+                        ),
+                        modelSummary = when {
+                            remoteActive -> stringResource(R.string.status_model_cloud)
+                            else -> activeModel?.file?.name
+                                ?: stringResource(R.string.settings_model_none)
+                        },
+                        forwardSummary = stringResource(
+                            if (forwardConfig.enabled) R.string.status_enabled else R.string.status_disabled
+                        ),
+                        privacySummary = stringResource(
+                            if (forwardConfig.enabled || remoteActive) {
+                                R.string.settings_privacy_egress_on
+                            } else {
+                                R.string.settings_privacy_local
+                            }
+                        ),
+                        permissionsSummary = stringResource(
+                            R.string.settings_permissions_summary,
+                            permissionProgress.first,
+                            permissionProgress.second
+                        ),
+                        onOpen = { page = it },
+                        onOpenPermissions = onOpenPermissions
+                    )
+                    SettingsPage.APPS -> AppsPage(
+                        ruleSettings = ruleSettings,
+                        viewModel = viewModel
+                    )
+                    SettingsPage.MODEL -> ModelPage(
+                        activeModel = activeModel,
+                        onModelImported = { activeModel = it },
+                        viewModel = viewModel
+                    )
+                    SettingsPage.FORWARD -> SettingsPageColumn {
+                        ForwardSettingsSection(
+                            config = forwardConfig,
+                            testState = forwardTestState,
+                            onSave = viewModel::saveForwardConfig,
+                            onTest = viewModel::testForward
+                        )
+                    }
+                    SettingsPage.PRIVACY -> PrivacyPage(
+                        remoteActive = remoteActive,
+                        forwardingEnabled = forwardConfig.enabled
                     )
                 }
-                SettingsPage.PRIVACY -> PrivacyPage(
-                    remoteActive = remoteActive,
-                    forwardingEnabled = forwardConfig.enabled
-                )
             }
         }
     }
@@ -209,8 +261,8 @@ internal fun SettingsPageColumn(content: @Composable ColumnScope.() -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         content = content
     )
 }
@@ -231,7 +283,10 @@ private fun SettingsHub(
                 icon = ImageVector.vectorResource(R.drawable.ic_shield_check),
                 title = stringResource(R.string.settings_permissions_title),
                 summary = permissionsSummary,
-                onClick = onOpenPermissions
+                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                iconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                onClick = onOpenPermissions,
+                modifier = Modifier.testTag("settings_permissions_row")
             )
         }
         NavigationGroup {
@@ -239,21 +294,24 @@ private fun SettingsHub(
                 icon = Icons.Default.Notifications,
                 title = stringResource(SettingsPage.APPS.titleRes),
                 summary = monitoredSummary,
-                onClick = { onOpen(SettingsPage.APPS) }
+                onClick = { onOpen(SettingsPage.APPS) },
+                modifier = Modifier.testTag("settings_apps_row")
             )
             GroupDivider()
             NavigationRow(
                 icon = Icons.Default.Build,
                 title = stringResource(SettingsPage.MODEL.titleRes),
                 summary = modelSummary,
-                onClick = { onOpen(SettingsPage.MODEL) }
+                onClick = { onOpen(SettingsPage.MODEL) },
+                modifier = Modifier.testTag("settings_model_row")
             )
             GroupDivider()
             NavigationRow(
                 icon = Icons.AutoMirrored.Filled.Send,
                 title = stringResource(SettingsPage.FORWARD.titleRes),
                 summary = forwardSummary,
-                onClick = { onOpen(SettingsPage.FORWARD) }
+                onClick = { onOpen(SettingsPage.FORWARD) },
+                modifier = Modifier.testTag("settings_forward_row")
             )
         }
         NavigationGroup {
@@ -261,7 +319,8 @@ private fun SettingsHub(
                 icon = Icons.Default.Lock,
                 title = stringResource(SettingsPage.PRIVACY.titleRes),
                 summary = privacySummary,
-                onClick = { onOpen(SettingsPage.PRIVACY) }
+                onClick = { onOpen(SettingsPage.PRIVACY) },
+                modifier = Modifier.testTag("settings_privacy_row")
             )
         }
         HintText(
@@ -269,7 +328,9 @@ private fun SettingsHub(
                 R.string.settings_version,
                 if (isDevBuild) "${BuildConfig.VERSION_NAME} (dev)" else BuildConfig.VERSION_NAME
             ),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
             color = MaterialTheme.colorScheme.outline
         )
     }
@@ -288,57 +349,57 @@ private fun permissionProgress(context: Context): Pair<Int, Int> {
 
 // ── Monitored apps ──────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppsPage(
     ruleSettings: RuleSettingsUiState,
     viewModel: SettingsViewModel
 ) {
-    val context = LocalContext.current
-    var limitMessage by remember { mutableStateOf<String?>(null) }
     var showAppListDisclosure by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
-    val limitText = context.getString(R.string.free_tier_limit_format, ruleSettings.maximumApps)
 
     SettingsPageColumn {
-        Row(
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
-            Text(
-                text = stringResource(
-                    R.string.apps_selected_count,
-                    ruleSettings.monitoredCount,
-                    ruleSettings.maximumApps
-                ),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FilledTonalButton(
-                onClick = {
-                    limitMessage = null
-                    showAppListDisclosure = true
-                }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(stringResource(R.string.choose_apps))
+                Text(
+                    text = stringResource(
+                        R.string.apps_selected_count,
+                        ruleSettings.monitoredCount
+                    ),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FilledTonalButton(
+                    onClick = { showAppListDisclosure = true },
+                    modifier = Modifier.testTag("choose_apps_button")
+                ) {
+                    Text(stringResource(R.string.choose_apps))
+                }
             }
         }
-        limitMessage?.let { HintText(it, color = MaterialTheme.colorScheme.error) }
         if (ruleSettings.apps.isEmpty()) {
             HintText(
                 text = stringResource(R.string.no_apps_configured),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 32.dp)
+                    .padding(horizontal = 8.dp, vertical = 32.dp)
             )
         }
         ruleSettings.apps.forEach { appRule ->
             AppRuleCard(
                 state = appRule,
-                onMonitoredChange = {
-                    val accepted = viewModel.setMonitored(appRule.packageName, it)
-                    limitMessage = if (accepted) null else limitText
-                },
+                onMonitoredChange = { viewModel.setMonitored(appRule.packageName, it) },
                 onSaveRule = { viewModel.saveRule(appRule.packageName, it) }
             )
         }
@@ -355,7 +416,8 @@ private fun AppsPage(
                         showAppListDisclosure = false
                         showAppPicker = true
                         viewModel.loadLaunchableApps()
-                    }
+                    },
+                    modifier = Modifier.testTag("app_list_disclosure_confirm")
                 ) {
                     Text(stringResource(R.string.continue_action))
                 }
@@ -369,7 +431,7 @@ private fun AppsPage(
     }
 
     if (showAppPicker) {
-        AppPickerDialog(
+        AppPickerBottomSheet(
             state = ruleSettings,
             onDismiss = { showAppPicker = false },
             onMonitoredChange = { packageName, monitored ->
@@ -385,6 +447,7 @@ private fun AppRuleCard(
     onMonitoredChange: (Boolean) -> Unit,
     onSaveRule: (String) -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     var rule by remember(state.packageName, state.semanticRule) {
         mutableStateOf(state.semanticRule)
     }
@@ -399,12 +462,19 @@ private fun AppRuleCard(
                 text = state.appName,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Switch(checked = state.monitored, onCheckedChange = onMonitoredChange)
+            Switch(
+                checked = state.monitored,
+                onCheckedChange = { checked ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onMonitoredChange(checked)
+                }
+            )
         }
-        if (state.monitored) {
+        ExpandableSection(visible = state.monitored) {
             OutlinedTextField(
                 value = rule,
                 onValueChange = { rule = it },
@@ -413,27 +483,29 @@ private fun AppRuleCard(
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 2
             )
-            if (rule != state.semanticRule) {
-                TextButton(
-                    onClick = { onSaveRule(rule) },
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(stringResource(R.string.save_rule))
+            ExpandableSection(visible = rule != state.semanticRule) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = { onSaveRule(rule) },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
+                        Text(stringResource(R.string.save_rule))
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppPickerDialog(
+private fun AppPickerBottomSheet(
     state: RuleSettingsUiState,
     onDismiss: () -> Unit,
-    onMonitoredChange: (String, Boolean) -> Boolean
+    onMonitoredChange: (String, Boolean) -> Unit
 ) {
-    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
-    var selectionError by remember { mutableStateOf<String?>(null) }
     val filteredApps = remember(state.availableApps, searchQuery) {
         val query = searchQuery.trim()
         if (query.isBlank()) {
@@ -446,74 +518,102 @@ private fun AppPickerDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 6.dp
+                .heightIn(max = 620.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = stringResource(R.string.choose_apps),
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = { Text(stringResource(R.string.search_apps)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                selectionError?.let { HintText(it, color = MaterialTheme.colorScheme.error) }
-                if (state.isAppListLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .align(Alignment.CenterHorizontally)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.choose_apps),
+                        style = MaterialTheme.typography.headlineSmall
                     )
-                } else if (filteredApps.isEmpty()) {
-                    HintText(
-                        stringResource(
-                            if (searchQuery.isBlank()) {
-                                R.string.no_apps_available
-                            } else {
-                                R.string.no_apps_match_search
-                            }
-                        )
-                    )
-                } else {
-                    LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-                        items(
-                            items = filteredApps,
-                            key = AppRuleUiState::packageName
-                        ) { appRule ->
-                            AppPickerRow(
-                                state = appRule,
-                                onMonitoredChange = {
-                                    val accepted = onMonitoredChange(appRule.packageName, it)
-                                    selectionError = if (accepted) {
-                                        null
-                                    } else {
-                                        context.getString(
-                                            R.string.free_tier_limit_format,
-                                            state.maximumApps
-                                        )
-                                    }
-                                }
+                    HintText(stringResource(R.string.apps_selected_count, state.monitoredCount))
+                }
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("app_picker_done_button")
+                ) {
+                    Text(stringResource(R.string.done))
+                }
+            }
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(stringResource(R.string.search_apps)) },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Default.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.corpus_clear_search)
                             )
                         }
                     }
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.align(Alignment.End)
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("app_picker_search_input")
+            )
+            if (state.isAppListLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(stringResource(R.string.done))
+                    CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                }
+            } else if (filteredApps.isEmpty()) {
+                HintText(
+                    text = stringResource(
+                        if (searchQuery.isBlank()) {
+                            R.string.no_apps_available
+                        } else {
+                            R.string.no_apps_match_search
+                        }
+                    ),
+                    modifier = Modifier.padding(vertical = 24.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(
+                        items = filteredApps,
+                        key = AppRuleUiState::packageName
+                    ) { appRule ->
+                        AppPickerRow(
+                            state = appRule,
+                            onMonitoredChange = { checked ->
+                                onMonitoredChange(appRule.packageName, checked)
+                            },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = NotiClawMotion.effectsFast(),
+                                fadeOutSpec = NotiClawMotion.effectsFast(),
+                                placementSpec = NotiClawMotion.spatialDefault()
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -523,12 +623,20 @@ private fun AppPickerDialog(
 @Composable
 private fun AppPickerRow(
     state: AppRuleUiState,
-    onMonitoredChange: (Boolean) -> Unit
+    onMonitoredChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .heightIn(min = 54.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onMonitoredChange(!state.monitored)
+            }
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -540,7 +648,7 @@ private fun AppPickerRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Checkbox(checked = state.monitored, onCheckedChange = onMonitoredChange)
+        Checkbox(checked = state.monitored, onCheckedChange = null)
     }
 }
 
@@ -553,23 +661,24 @@ private fun ModelPage(
     viewModel: SettingsViewModel
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val app = context.applicationContext as NotiClawApp
     val scope = rememberCoroutineScope()
     var importMessage by remember { mutableStateOf<String?>(null) }
-    val modelBackendStatus by viewModel.modelBackendStatus.collectAsState()
-    val modelBackendPreference by viewModel.modelBackendPreference.collectAsState()
-    val modelTestState by viewModel.modelTestState.collectAsState()
+    val modelBackendStatus by viewModel.modelBackendStatus.collectAsStateWithLifecycle()
+    val modelBackendPreference by viewModel.modelBackendPreference.collectAsStateWithLifecycle()
+    val modelTestState by viewModel.modelTestState.collectAsStateWithLifecycle()
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                importMessage = context.getString(R.string.importing_model)
+                importMessage = resources.getString(R.string.importing_model)
                 val result = withContext(Dispatchers.IO) {
                     runCatching { app.modelManager.importModel(uri) }
                 }
                 result.onSuccess {
                     onModelImported(it)
                     viewModel.resetModelTest()
-                    importMessage = context.getString(R.string.model_imported_success)
+                    importMessage = resources.getString(R.string.model_imported_success)
                     Timber.i(
                         "event=model_imported file=%s sizeBytes=%d sha256=%s",
                         it.file.name,
@@ -577,7 +686,7 @@ private fun ModelPage(
                         it.sha256
                     )
                 }.onFailure {
-                    importMessage = it.message ?: context.getString(R.string.model_import_failed)
+                    importMessage = it.message ?: resources.getString(R.string.model_import_failed)
                     Timber.e(it, "event=model_import_failed")
                 }
             }
@@ -587,10 +696,11 @@ private fun ModelPage(
 
     SettingsPageColumn {
         SectionCard(title = stringResource(R.string.local_model_title)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = activeModel?.file?.name ?: stringResource(R.string.settings_model_none),
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -630,7 +740,9 @@ private fun ModelPage(
                         )
                     },
                     enabled = !testRunning,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("import_model_button")
                 ) {
                     Text(
                         stringResource(
@@ -641,12 +753,16 @@ private fun ModelPage(
                 OutlinedButton(
                     onClick = viewModel::testLocalModel,
                     enabled = activeModel != null && !testRunning,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("test_model_button")
                 ) {
                     Text(stringResource(R.string.test_local_model))
                 }
             }
-            importMessage?.let { HintText(it, color = MaterialTheme.colorScheme.primary) }
+            ExpandableSection(visible = importMessage != null) {
+                importMessage?.let { HintText(it, color = MaterialTheme.colorScheme.primary) }
+            }
             ModelTestResult(modelTestState)
         }
 
@@ -672,91 +788,100 @@ private fun ModelPage(
 
 @Composable
 private fun ModelTestResult(state: ModelTestState) {
-    when (state) {
-        ModelTestState.Idle -> Unit
-        ModelTestState.Running -> Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            HintText(stringResource(R.string.model_test_wait_message))
-        }
-        is ModelTestState.Success -> {
-            val result = state.result
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                HintText(
-                    text = stringResource(
-                        R.string.model_test_ok,
-                        formatDuration(result.warmRun.durationMillis)
-                    ),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (isDevBuild) {
+    AnimatedContent(
+        targetState = state,
+        transitionSpec = {
+            fadeIn(NotiClawMotion.effectsDefault()) togetherWith
+                fadeOut(NotiClawMotion.effectsFast())
+        },
+        label = "model_test_result"
+    ) { current ->
+        when (current) {
+            ModelTestState.Idle -> Unit
+            ModelTestState.Running -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                HintText(stringResource(R.string.model_test_wait_message))
+            }
+            is ModelTestState.Success -> {
+                val result = current.result
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     HintText(
-                        stringResource(
-                            R.string.model_test_backend,
-                            result.warmRun.backendName
-                                ?: stringResource(R.string.model_backend_not_selected)
-                        )
+                        text = stringResource(
+                            R.string.model_test_ok,
+                            formatDuration(result.warmRun.durationMillis)
+                        ),
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    result.coldRun.backendFallbackReason?.let { reason ->
+                    if (isDevBuild) {
                         HintText(
-                            text = stringResource(R.string.model_backend_fallback, reason),
-                            color = MaterialTheme.colorScheme.tertiary
+                            stringResource(
+                                R.string.model_test_backend,
+                                result.warmRun.backendName
+                                    ?: stringResource(R.string.model_backend_not_selected)
+                            )
+                        )
+                        result.coldRun.backendFallbackReason?.let { reason ->
+                            HintText(
+                                text = stringResource(R.string.model_backend_fallback, reason),
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        HintText(
+                            stringResource(
+                                R.string.model_test_cold_result,
+                                formatDuration(result.coldRun.durationMillis),
+                                stringResource(
+                                    if (result.coldRunWithinBudget) {
+                                        R.string.model_test_within_budget
+                                    } else {
+                                        R.string.model_test_over_budget
+                                    }
+                                )
+                            )
+                        )
+                        HintText(
+                            stringResource(
+                                R.string.model_test_warm_result,
+                                formatDuration(result.warmRun.durationMillis),
+                                stringResource(
+                                    if (result.warmRunWithinBudget) {
+                                        R.string.model_test_within_budget
+                                    } else {
+                                        R.string.model_test_over_budget
+                                    }
+                                )
+                            )
+                        )
+                        HintText(
+                            stringResource(
+                                R.string.model_test_parsed_result,
+                                result.warmRun.parsedResult.priority.name,
+                                result.warmRun.parsedResult.confidence
+                            )
+                        )
+                        HintText(
+                            text = result.warmRun.responsePreview,
+                            color = MaterialTheme.colorScheme.outline
                         )
                     }
-                    HintText(
-                        stringResource(
-                            R.string.model_test_cold_result,
-                            formatDuration(result.coldRun.durationMillis),
-                            stringResource(
-                                if (result.coldRunWithinBudget) {
-                                    R.string.model_test_within_budget
-                                } else {
-                                    R.string.model_test_over_budget
-                                }
-                            )
-                        )
-                    )
-                    HintText(
-                        stringResource(
-                            R.string.model_test_warm_result,
-                            formatDuration(result.warmRun.durationMillis),
-                            stringResource(
-                                if (result.warmRunWithinBudget) {
-                                    R.string.model_test_within_budget
-                                } else {
-                                    R.string.model_test_over_budget
-                                }
-                            )
-                        )
-                    )
-                    HintText(
-                        stringResource(
-                            R.string.model_test_parsed_result,
-                            result.warmRun.parsedResult.priority.name,
-                            result.warmRun.parsedResult.confidence
-                        )
-                    )
-                    HintText(
-                        text = result.warmRun.responsePreview,
-                        color = MaterialTheme.colorScheme.outline
-                    )
                 }
             }
+            is ModelTestState.Failure -> HintText(
+                text = stringResource(R.string.model_test_failed, current.reason),
+                color = MaterialTheme.colorScheme.error
+            )
         }
-        is ModelTestState.Failure -> HintText(
-            text = stringResource(R.string.model_test_failed, state.reason),
-            color = MaterialTheme.colorScheme.error
-        )
     }
 }
 
 @Composable
 private fun RemoteModelSection(viewModel: SettingsViewModel) {
-    val context = LocalContext.current
-    val remoteAiConfig by viewModel.remoteAiConfig.collectAsState()
-    val remoteTestState by viewModel.remoteTestState.collectAsState()
+    val resources = LocalResources.current
+    val remoteAiConfig by viewModel.remoteAiConfig.collectAsStateWithLifecycle()
+    val remoteTestState by viewModel.remoteTestState.collectAsStateWithLifecycle()
     var baseUrlInput by remember { mutableStateOf(remoteAiConfig.baseUrl) }
     var apiKeyInput by remember { mutableStateOf(remoteAiConfig.apiKey) }
     var modelInput by remember { mutableStateOf(remoteAiConfig.model) }
@@ -772,7 +897,7 @@ private fun RemoteModelSection(viewModel: SettingsViewModel) {
                 viewModel.saveRemoteAiConfig(remoteAiConfig.copy(enabled = enabled))
             }
         )
-        if (remoteAiConfig.enabled) {
+        ExpandableSection(visible = remoteAiConfig.enabled) {
             OutlinedTextField(
                 value = baseUrlInput,
                 onValueChange = {
@@ -818,7 +943,7 @@ private fun RemoteModelSection(viewModel: SettingsViewModel) {
                             )
                         )
                         viewModel.resetRemoteTest()
-                        remoteSavedMessage = context.getString(R.string.remote_ai_saved)
+                        remoteSavedMessage = resources.getString(R.string.remote_ai_saved)
                     },
                     enabled = !testRunning,
                     modifier = Modifier.weight(1f)
@@ -873,19 +998,22 @@ private fun PrivacyPage(
                 label = stringResource(R.string.status_model),
                 value = stringResource(
                     if (remoteActive) R.string.status_model_cloud else R.string.status_model_local
-                )
+                ),
+                highlighted = !remoteActive
             )
             StatusRow(
                 label = stringResource(R.string.forward_section_title),
                 value = stringResource(
                     if (forwardingEnabled) R.string.status_enabled else R.string.status_disabled
-                )
+                ),
+                highlighted = !forwardingEnabled
             )
             StatusRow(
                 label = stringResource(R.string.status_telemetry),
                 value = stringResource(
                     if (privacyStatus.telemetryEnabled) R.string.status_enabled else R.string.status_none
-                )
+                ),
+                highlighted = !privacyStatus.telemetryEnabled
             )
             StatusRow(
                 label = stringResource(R.string.status_network_permission),
@@ -895,38 +1023,52 @@ private fun PrivacyPage(
                     } else {
                         R.string.status_not_granted
                     }
-                )
+                ),
+                highlighted = false
             )
             if (isDevBuild) {
                 StatusRow(
                     label = stringResource(R.string.status_distribution),
-                    value = privacyStatus.distribution
+                    value = privacyStatus.distribution,
+                    highlighted = false
                 )
             }
         }
         HintText(
             text = stringResource(R.string.privacy_disclaimer),
-            modifier = Modifier.padding(horizontal = 4.dp)
+            modifier = Modifier.padding(horizontal = 6.dp)
         )
     }
 }
 
 @Composable
-private fun StatusRow(label: String, value: String) {
+private fun StatusRow(
+    label: String,
+    value: String,
+    highlighted: Boolean
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
             text = label,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge
         )
-        Text(
+        Tag(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.End
+            containerColor = if (highlighted) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+            contentColor = if (highlighted) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
         )
     }
 }

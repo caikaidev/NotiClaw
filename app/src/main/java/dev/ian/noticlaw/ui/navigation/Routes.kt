@@ -6,7 +6,12 @@ package dev.ian.noticlaw.ui.navigation
 object Routes {
     const val HOME = "home"
     const val SETTINGS = "settings"
+    const val SETTINGS_PAGE_ARG = "page"
+    const val SETTINGS_ROUTE = "$SETTINGS?$SETTINGS_PAGE_ARG={$SETTINGS_PAGE_ARG}"
     const val AUDIT_LOG = "audit_log"
     const val CORPUS = "corpus"
     const val ONBOARDING = "onboarding"
+
+    fun settings(page: String? = null): String =
+        if (page == null) SETTINGS else "$SETTINGS?$SETTINGS_PAGE_ARG=$page"
 }

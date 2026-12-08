@@ -4,14 +4,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
 import dev.ian.noticlaw.ui.auditlog.AuditLogScreen
 import dev.ian.noticlaw.ui.corpus.CorpusScreen
 import dev.ian.noticlaw.ui.home.HomeScreen
 import dev.ian.noticlaw.ui.onboarding.OnboardingStore
 import dev.ian.noticlaw.ui.onboarding.PermissionOnboardingScreen
 import dev.ian.noticlaw.ui.settings.SettingsScreen
+import dev.ian.noticlaw.ui.theme.NotiClawMotion
 
 @Composable
 fun NotiClawNavGraph(navController: NavHostController) {
@@ -21,7 +24,11 @@ fun NotiClawNavGraph(navController: NavHostController) {
     }
     NavHost(
         navController = navController,
-        startDestination = startDestination
+        startDestination = startDestination,
+        enterTransition = { NotiClawMotion.sharedAxisXEnter(forward = true) },
+        exitTransition = { NotiClawMotion.sharedAxisXExit(forward = true) },
+        popEnterTransition = { NotiClawMotion.sharedAxisXEnter(forward = false) },
+        popExitTransition = { NotiClawMotion.sharedAxisXExit(forward = false) }
     ) {
         composable(Routes.ONBOARDING) {
             PermissionOnboardingScreen(
@@ -38,15 +45,27 @@ fun NotiClawNavGraph(navController: NavHostController) {
         }
         composable(Routes.HOME) {
             HomeScreen(
-                onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
+                onNavigateToSettings = { navController.navigate(Routes.settings()) },
+                onNavigateToMonitoredApps = { navController.navigate(Routes.settings("apps")) },
                 onNavigateToAuditLog = { navController.navigate(Routes.AUDIT_LOG) },
                 onNavigateToCorpus = { navController.navigate(Routes.CORPUS) }
             )
         }
-        composable(Routes.SETTINGS) {
+        composable(
+            route = Routes.SETTINGS_ROUTE,
+            arguments = listOf(
+                navArgument(Routes.SETTINGS_PAGE_ARG) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { backStackEntry ->
+            val initialPageKey = backStackEntry.arguments?.getString(Routes.SETTINGS_PAGE_ARG)
             SettingsScreen(
                 onBack = { navController.popBackStack() },
-                onOpenPermissions = { navController.navigate(Routes.ONBOARDING) }
+                onOpenPermissions = { navController.navigate(Routes.ONBOARDING) },
+                initialPageKey = initialPageKey
             )
         }
         composable(Routes.AUDIT_LOG) {

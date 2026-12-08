@@ -20,10 +20,8 @@ import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
 import dev.ian.noticlaw.domain.rules.FastRuleEngine
 import dev.ian.noticlaw.domain.rules.RuleProvider
 import dev.ian.noticlaw.domain.rules.RuleRepository
-import dev.ian.noticlaw.entitlement.EntitlementProvider
 import dev.ian.noticlaw.domain.action.ActionEngine
 import dev.ian.noticlaw.domain.action.NotificationCanceller
-import dev.ian.noticlaw.entitlement.FreeEntitlementProvider
 import dev.ian.noticlaw.forward.AndroidDeviceStateSource
 import dev.ian.noticlaw.forward.DeviceActivityTracker
 import dev.ian.noticlaw.forward.DeviceStateChecker
@@ -64,8 +62,6 @@ class NotiClawApp : Application() {
     lateinit var remoteTransport: HttpChatCompletionTransport
         private set
     lateinit var routingAnalyzer: RoutingAnalyzer
-        private set
-    lateinit var entitlementProvider: EntitlementProvider
         private set
     lateinit var forwardConfigStore: ForwardConfigStore
         private set
@@ -111,7 +107,6 @@ class NotiClawApp : Application() {
         database = NotiClawDatabase.getInstance(this)
         modelManager = ModelManager(this)
         localModelEngine = AndroidLiteRtEngine(this, modelManager)
-        entitlementProvider = FreeEntitlementProvider()
         ruleRepository = RuleRepository(this)
         ruleProvider = ruleRepository
         remoteAiConfigStore = RemoteAiConfigStore(this)

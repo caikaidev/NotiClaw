@@ -7,13 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -58,8 +55,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,7 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ui.components.GroupDivider
 import dev.ian.noticlaw.ui.components.Tag
+import dev.ian.noticlaw.ui.theme.NotiClawMotion
 import kotlinx.coroutines.delay
 
 private const val AUTO_ADVANCE_DELAY_MILLIS = 650L
@@ -77,6 +80,7 @@ private const val AUTO_ADVANCE_DELAY_MILLIS = 650L
 fun PermissionOnboardingScreen(onFinish: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
     val store = remember(context) { OnboardingStore(context.applicationContext) }
     val steps = remember { PermissionGuide.applicableSteps(Build.VERSION.SDK_INT) }
     var granted by remember(context) { mutableStateOf(PermissionStatusReader.granted(context)) }
@@ -84,8 +88,6 @@ fun PermissionOnboardingScreen(onFinish: () -> Unit) {
     var index by rememberSaveable {
         mutableIntStateOf(PermissionGuide.nextPendingIndex(steps, -1, granted, acknowledged))
     }
-    // Steps whose settings screen the user opened during this visit; used to auto-advance
-    // only after an explicit action, never on steps that were already granted.
     var opened by remember { mutableStateOf(emptySet<PermissionStep>()) }
     var notificationPromptShown by rememberSaveable { mutableStateOf(false) }
 
@@ -114,8 +116,6 @@ fun PermissionOnboardingScreen(onFinish: () -> Unit) {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !notificationPromptShown
         if (usePrompt) {
-            // After a denial the system stops showing the prompt, so later taps go
-            // straight to the app's notification settings instead.
             notificationPromptShown = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
@@ -133,6 +133,7 @@ fun PermissionOnboardingScreen(onFinish: () -> Unit) {
         if (currentStep != null && currentStep.detectable &&
             currentStep in granted && currentStep in opened
         ) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             delay(AUTO_ADVANCE_DELAY_MILLIS)
             advance()
         }
@@ -141,95 +142,102 @@ fun PermissionOnboardingScreen(onFinish: () -> Unit) {
     BackHandler(enabled = index > 0) { index -= 1 }
 
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
             ) {
-                StepProgress(
-                    total = steps.size,
-                    current = index,
-                    modifier = Modifier.weight(1f)
-                )
-                if (index < steps.size) {
-                    TextButton(onClick = { index = steps.size }) {
-                        Text(stringResource(R.string.onboarding_skip))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    StepProgress(
+                        total = steps.size,
+                        current = index,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (index < steps.size) {
+                        TextButton(
+                            onClick = { index = steps.size },
+                            modifier = Modifier.testTag("onboarding_skip_button")
+                        ) {
+                            Text(stringResource(R.string.onboarding_skip))
+                        }
                     }
                 }
-            }
 
-            AnimatedContent(
-                targetState = index,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                transitionSpec = {
-                    val forward = targetState > initialState
-                    val offset: (Int) -> Int = { width -> if (forward) width / 5 else -width / 5 }
-                    (slideInHorizontally(initialOffsetX = offset) + fadeIn()) togetherWith
-                        (slideOutHorizontally(targetOffsetX = { -offset(it) }) + fadeOut())
-                },
-                label = "permission_step"
-            ) { page ->
-                val step = steps.getOrNull(page)
-                if (step == null) {
-                    FinishPage(
-                        steps = steps,
-                        granted = granted,
-                        acknowledged = acknowledged,
-                        onStepClick = { index = steps.indexOf(it) },
-                        onFinish = {
-                            store.markCompleted()
-                            onFinish()
-                        }
-                    )
-                } else {
-                    val satisfied = PermissionGuide.isSatisfied(step, granted, acknowledged)
-                    val awaitingConfirmation = !step.detectable && !satisfied && step in opened
-                    StepPage(
-                        step = step,
-                        satisfied = satisfied,
-                        primaryLabel = stringResource(
-                            when {
-                                satisfied -> R.string.onboarding_continue
-                                awaitingConfirmation -> R.string.onboarding_done_manual
-                                step == PermissionStep.POST_NOTIFICATIONS &&
-                                    !notificationPromptShown -> R.string.onboarding_allow
-                                else -> R.string.onboarding_open_settings
+                AnimatedContent(
+                    targetState = index,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    transitionSpec = {
+                        NotiClawMotion.sharedAxisXTransform(forward = targetState >= initialState)
+                    },
+                    label = "permission_step"
+                ) { page ->
+                    val step = steps.getOrNull(page)
+                    if (step == null) {
+                        FinishPage(
+                            steps = steps,
+                            granted = granted,
+                            acknowledged = acknowledged,
+                            onStepClick = { index = steps.indexOf(it) },
+                            onFinish = {
+                                store.markCompleted()
+                                onFinish()
                             }
-                        ),
-                        onPrimary = {
-                            when {
-                                satisfied -> advance()
-                                awaitingConfirmation -> {
-                                    setAcknowledged(step, true)
+                        )
+                    } else {
+                        val satisfied = PermissionGuide.isSatisfied(step, granted, acknowledged)
+                        val awaitingConfirmation = !step.detectable && !satisfied && step in opened
+                        StepPage(
+                            step = step,
+                            satisfied = satisfied,
+                            primaryLabel = stringResource(
+                                when {
+                                    satisfied -> R.string.onboarding_continue
+                                    awaitingConfirmation -> R.string.onboarding_done_manual
+                                    step == PermissionStep.POST_NOTIFICATIONS &&
+                                        !notificationPromptShown -> R.string.onboarding_allow
+                                    else -> R.string.onboarding_open_settings
+                                }
+                            ),
+                            onPrimary = {
+                                when {
+                                    satisfied -> advance()
+                                    awaitingConfirmation -> {
+                                        setAcknowledged(step, true)
+                                        advance()
+                                    }
+                                    else -> request(step)
+                                }
+                            },
+                            secondaryLabel = when {
+                                !step.detectable && (satisfied || awaitingConfirmation) ->
+                                    stringResource(R.string.onboarding_open_again)
+                                !satisfied -> stringResource(R.string.onboarding_not_now)
+                                else -> null
+                            },
+                            onSecondary = {
+                                if (!step.detectable && (satisfied || awaitingConfirmation)) {
+                                    request(step)
+                                } else {
                                     advance()
                                 }
-                                else -> request(step)
                             }
-                        },
-                        secondaryLabel = when {
-                            !step.detectable && (satisfied || awaitingConfirmation) ->
-                                stringResource(R.string.onboarding_open_again)
-                            !satisfied -> stringResource(R.string.onboarding_not_now)
-                            else -> null
-                        },
-                        onSecondary = {
-                            if (!step.detectable && (satisfied || awaitingConfirmation)) {
-                                request(step)
-                            } else {
-                                advance()
-                            }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -238,20 +246,31 @@ fun PermissionOnboardingScreen(onFinish: () -> Unit) {
 
 @Composable
 private fun StepProgress(total: Int, current: Int, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         repeat(total) { i ->
+            val isCurrent = i == current
             val color by animateColorAsState(
                 targetValue = if (i <= current) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerHighest
                 },
-                label = "segment_$i"
+                animationSpec = NotiClawMotion.effectsDefault(),
+                label = "segment_color_$i"
+            )
+            val height by animateDpAsState(
+                targetValue = if (isCurrent) 6.dp else 4.dp,
+                animationSpec = NotiClawMotion.spatialFast(),
+                label = "segment_height_$i"
             )
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(4.dp)
+                    .weight(if (isCurrent) 1.4f else 1f)
+                    .height(height)
                     .clip(CircleShape)
                     .background(color)
             )
@@ -288,7 +307,7 @@ private fun StepPage(
             } else {
                 Tag(text = stringResource(R.string.onboarding_recommended))
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = stringResource(step.titleRes),
                 style = MaterialTheme.typography.headlineSmall,
@@ -304,14 +323,14 @@ private fun StepPage(
             )
             Spacer(Modifier.height(24.dp))
             Surface(
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Text(
                     text = stringResource(
                         if (satisfied) R.string.onboarding_granted else step.hintRes
                     ),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (satisfied) {
                         MaterialTheme.colorScheme.primary
@@ -327,19 +346,25 @@ private fun StepPage(
                 .fillMaxWidth()
                 .padding(top = 16.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Button(
                 onClick = onPrimary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
+                    .testTag("onboarding_primary_button")
             ) {
                 Text(primaryLabel)
             }
             Box(modifier = Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                 secondaryLabel?.let {
-                    TextButton(onClick = onSecondary) { Text(it) }
+                    TextButton(
+                        onClick = onSecondary,
+                        modifier = Modifier.testTag("onboarding_secondary_button")
+                    ) {
+                        Text(it)
+                    }
                 }
             }
         }
@@ -354,6 +379,7 @@ private fun StepBadge(icon: ImageVector, satisfied: Boolean) {
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
+        animationSpec = NotiClawMotion.effectsDefault(),
         label = "badge_container"
     )
     val content by animateColorAsState(
@@ -362,15 +388,30 @@ private fun StepBadge(icon: ImageVector, satisfied: Boolean) {
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
+        animationSpec = NotiClawMotion.effectsDefault(),
         label = "badge_content"
     )
+    val badgeScale by animateFloatAsState(
+        targetValue = if (satisfied) 1.06f else 1f,
+        animationSpec = NotiClawMotion.spatialExpressive(),
+        label = "badge_scale"
+    )
     Surface(
-        modifier = Modifier.size(112.dp),
+        modifier = Modifier
+            .size(116.dp)
+            .graphicsLayer {
+                scaleX = badgeScale
+                scaleY = badgeScale
+            },
         shape = CircleShape,
         color = container,
         contentColor = content
     ) {
-        Crossfade(targetState = satisfied, label = "badge_icon") { done ->
+        AnimatedContent(
+            targetState = satisfied,
+            transitionSpec = { NotiClawMotion.badgePopTransform() },
+            label = "badge_icon"
+        ) { done ->
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (done) Icons.Default.Check else icon,
@@ -400,16 +441,28 @@ private fun FinishPage(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = if (missingRequired) Icons.Default.Warning else Icons.Default.CheckCircle,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = if (missingRequired) {
-                    MaterialTheme.colorScheme.error
+            Surface(
+                modifier = Modifier.size(84.dp),
+                shape = CircleShape,
+                color = if (missingRequired) {
+                    MaterialTheme.colorScheme.errorContainer
                 } else {
-                    MaterialTheme.colorScheme.primary
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+                contentColor = if (missingRequired) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
                 }
-            )
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (missingRequired) Icons.Default.Warning else Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(24.dp))
             Text(
                 text = stringResource(
@@ -430,14 +483,17 @@ private fun FinishPage(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(28.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    steps.forEach { step ->
+                    steps.forEachIndexed { idx, step ->
+                        if (idx > 0) {
+                            GroupDivider()
+                        }
                         SummaryRow(
                             step = step,
                             satisfied = PermissionGuide.isSatisfied(step, granted, acknowledged),
@@ -457,8 +513,9 @@ private fun FinishPage(
             onClick = onFinish,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp, bottom = 60.dp)
+                .padding(top = 16.dp, bottom = 24.dp)
                 .heightIn(min = 52.dp)
+                .testTag("onboarding_finish_button")
         ) {
             Text(stringResource(R.string.onboarding_start))
         }
@@ -470,8 +527,9 @@ private fun SummaryRow(step: PermissionStep, satisfied: Boolean, onClick: () -> 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -479,7 +537,11 @@ private fun SummaryRow(step: PermissionStep, satisfied: Boolean, onClick: () -> 
             imageVector = step.icon(),
             contentDescription = null,
             modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            tint = if (satisfied) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
         )
         Text(
             text = stringResource(step.titleRes),

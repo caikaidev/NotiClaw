@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -48,10 +52,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +65,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -70,6 +74,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.domain.corpus.CorpusCategory
@@ -78,8 +83,11 @@ import dev.ian.noticlaw.domain.corpus.CorpusItem
 import dev.ian.noticlaw.domain.corpus.CorpusPlanSummary
 import dev.ian.noticlaw.domain.corpus.CorpusStatus
 import dev.ian.noticlaw.domain.corpus.VocalLabLevel
+import dev.ian.noticlaw.ui.components.AnimatedCountText
+import dev.ian.noticlaw.ui.components.ExpandableSection
 import dev.ian.noticlaw.ui.components.HintText
 import dev.ian.noticlaw.ui.components.Tag
+import dev.ian.noticlaw.ui.theme.NotiClawMotion
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,9 +96,10 @@ fun CorpusScreen(
     viewModel: CorpusViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
-    val event by viewModel.event.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val event by viewModel.event.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -199,9 +208,11 @@ fun CorpusScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
+            MediumTopAppBar(
                 title = { Text(stringResource(R.string.corpus_title)) },
                 navigationIcon = {
                     IconButton(
@@ -234,7 +245,8 @@ fun CorpusScreen(
                             contentDescription = stringResource(R.string.corpus_export_action)
                         )
                     }
-                }
+                },
+                scrollBehavior = scrollBehavior
             )
         },
         floatingActionButton = {
@@ -252,25 +264,31 @@ fun CorpusScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            if (uiState.isBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = 88.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxSize()
             ) {
+                ExpandableSection(visible = uiState.isBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = 88.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 item(key = "overview") {
                     CorpusOverviewCard(
                         summary = uiState.summary,
@@ -330,9 +348,15 @@ fun CorpusScreen(
                             onExclude = { viewModel.setItemStatus(item.id, CorpusStatus.EXCLUDED) },
                             onRestore = { viewModel.setItemStatus(item.id, CorpusStatus.PENDING) },
                             onEdit = { editingItem = item },
-                            onDelete = { viewModel.deleteItem(item.id) }
+                            onDelete = { viewModel.deleteItem(item.id) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = NotiClawMotion.effectsDefault(),
+                                fadeOutSpec = NotiClawMotion.effectsFast(),
+                                placementSpec = NotiClawMotion.spatialDefault()
+                            )
                         )
                     }
+                }
                 }
             }
         }
@@ -479,17 +503,17 @@ private fun CorpusOverviewCard(
             ) {
                 MetricBox(
                     modifier = Modifier.weight(1f),
-                    value = "${summary.vocalLabReadyItems}",
+                    value = summary.vocalLabReadyItems,
                     label = stringResource(R.string.corpus_metric_vocallab_ready)
                 )
                 MetricBox(
                     modifier = Modifier.weight(1f),
-                    value = "${summary.needsEnglishItems}",
+                    value = summary.needsEnglishItems,
                     label = stringResource(R.string.corpus_metric_needs_english)
                 )
                 MetricBox(
                     modifier = Modifier.weight(1f),
-                    value = "${summary.totalCjkChars}",
+                    value = summary.totalCjkChars,
                     label = stringResource(R.string.corpus_metric_chars)
                 )
             }
@@ -608,25 +632,23 @@ private fun CorpusOverviewCard(
 @Composable
 private fun MetricBox(
     modifier: Modifier = Modifier,
-    value: String,
+    value: Int,
     label: String
 ) {
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = value,
+            AnimatedCountText(
+                count = value,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.Bold
             )
             HintText(text = label)
         }
@@ -815,10 +837,11 @@ private fun CorpusItemCard(
     onExclude: () -> Unit,
     onRestore: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("corpus_item_card_${item.id}"),
         shape = MaterialTheme.shapes.large,

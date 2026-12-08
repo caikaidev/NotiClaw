@@ -10,31 +10,40 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.R
@@ -47,10 +56,12 @@ import dev.ian.noticlaw.forward.ForwardTargetType
 import dev.ian.noticlaw.forward.TelegramConfig
 import dev.ian.noticlaw.forward.WebhookConfig
 import dev.ian.noticlaw.forward.isHttpsUrl
+import dev.ian.noticlaw.ui.components.ExpandableSection
 import dev.ian.noticlaw.ui.components.HintText
 import dev.ian.noticlaw.ui.components.SectionCard
 import dev.ian.noticlaw.ui.components.SwitchRow
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ForwardSettingsSection(
     config: ForwardConfig,
@@ -59,6 +70,7 @@ fun ForwardSettingsSection(
     onTest: (ForwardTargetType) -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     var showRiskDialog by remember { mutableStateOf(false) }
     var barkServer by remember(config.bark.serverUrl) { mutableStateOf(config.bark.serverUrl) }
     var barkKey by remember(config.bark.deviceKey) { mutableStateOf(config.bark.deviceKey) }
@@ -75,10 +87,10 @@ fun ForwardSettingsSection(
         mutableStateOf(config.rule.onlyWhenLockedOrScreenOff)
     }
     var confirmDelaySeconds by remember(config.rule.confirmDelaySeconds) {
-        mutableStateOf(config.rule.confirmDelaySeconds)
+        mutableIntStateOf(config.rule.confirmDelaySeconds)
     }
     var minAwayMinutes by remember(config.rule.minAwayMinutes) {
-        mutableStateOf(config.rule.minAwayMinutes)
+        mutableIntStateOf(config.rule.minAwayMinutes)
     }
     var minPriority by remember(config.rule.minPriority) { mutableStateOf(config.rule.minPriority) }
     var targets by remember(config.rule.targets) { mutableStateOf(config.rule.targets) }
@@ -120,270 +132,275 @@ fun ForwardSettingsSection(
         )
     }
 
-    if (config.enabled) {
-        SectionCard(title = stringResource(R.string.forward_targets_title)) {
-            ForwardTargetEditor(
-                label = stringResource(R.string.forward_target_bark),
-                selected = ForwardTargetType.BARK in targets,
-                onSelectedChange = { targets = targets.toggle(ForwardTargetType.BARK, it) },
-                testState = testState,
-                targetType = ForwardTargetType.BARK,
-                testEnabled = config.isConfigured(ForwardTargetType.BARK),
-                onTest = onTest
-            )
-            if (ForwardTargetType.BARK in targets) {
-                OutlinedTextField(
-                    value = barkServer,
-                    onValueChange = { barkServer = it; savedMessage = null },
-                    label = { Text(stringResource(R.string.forward_bark_server_label)) },
-                    isError = barkInvalid,
-                    supportingText = if (barkInvalid) {
-                        { Text(stringResource(R.string.forward_https_required)) }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+    ExpandableSection(visible = config.enabled) {
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            SectionCard(title = stringResource(R.string.forward_targets_title)) {
+                ForwardTargetEditor(
+                    label = stringResource(R.string.forward_target_bark),
+                    selected = ForwardTargetType.BARK in targets,
+                    onSelectedChange = { targets = targets.toggle(ForwardTargetType.BARK, it) },
+                    testState = testState,
+                    targetType = ForwardTargetType.BARK,
+                    testEnabled = config.isConfigured(ForwardTargetType.BARK),
+                    onTest = onTest
                 )
-                OutlinedTextField(
-                    value = barkKey,
-                    onValueChange = { barkKey = it; savedMessage = null },
-                    label = { Text(stringResource(R.string.forward_bark_key_label)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                ExpandableSection(visible = ForwardTargetType.BARK in targets) {
+                    OutlinedTextField(
+                        value = barkServer,
+                        onValueChange = { barkServer = it; savedMessage = null },
+                        label = { Text(stringResource(R.string.forward_bark_server_label)) },
+                        isError = barkInvalid,
+                        supportingText = if (barkInvalid) {
+                            { Text(stringResource(R.string.forward_https_required)) }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = barkKey,
+                        onValueChange = { barkKey = it; savedMessage = null },
+                        label = { Text(stringResource(R.string.forward_bark_key_label)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ForwardTargetEditor(
+                    label = stringResource(R.string.forward_target_webhook),
+                    selected = ForwardTargetType.WEBHOOK in targets,
+                    onSelectedChange = { targets = targets.toggle(ForwardTargetType.WEBHOOK, it) },
+                    testState = testState,
+                    targetType = ForwardTargetType.WEBHOOK,
+                    testEnabled = config.isConfigured(ForwardTargetType.WEBHOOK),
+                    onTest = onTest
                 )
+                ExpandableSection(visible = ForwardTargetType.WEBHOOK in targets) {
+                    OutlinedTextField(
+                        value = webhookUrl,
+                        onValueChange = { webhookUrl = it; savedMessage = null },
+                        label = { Text(stringResource(R.string.forward_webhook_url_label)) },
+                        isError = webhookInvalid,
+                        supportingText = if (webhookInvalid) {
+                            { Text(stringResource(R.string.forward_https_required)) }
+                        } else {
+                            null
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ForwardTargetEditor(
+                    label = stringResource(R.string.forward_target_telegram),
+                    selected = ForwardTargetType.TELEGRAM in targets,
+                    onSelectedChange = { targets = targets.toggle(ForwardTargetType.TELEGRAM, it) },
+                    testState = testState,
+                    targetType = ForwardTargetType.TELEGRAM,
+                    testEnabled = config.isConfigured(ForwardTargetType.TELEGRAM),
+                    onTest = onTest
+                )
+                ExpandableSection(visible = ForwardTargetType.TELEGRAM in targets) {
+                    OutlinedTextField(
+                        value = telegramToken,
+                        onValueChange = { telegramToken = it; savedMessage = null },
+                        label = { Text(stringResource(R.string.forward_telegram_token_label)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = telegramChat,
+                        onValueChange = { telegramChat = it; savedMessage = null },
+                        label = { Text(stringResource(R.string.forward_telegram_chat_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                when (testState) {
+                    ForwardTestState.Idle -> HintText(stringResource(R.string.forward_secret_storage_hint))
+                    is ForwardTestState.Running -> HintText(stringResource(R.string.forward_testing))
+                    is ForwardTestState.Success -> HintText(
+                        text = stringResource(R.string.forward_test_success, testState.target.label()),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    is ForwardTestState.Failure -> HintText(
+                        text = stringResource(
+                            R.string.forward_test_failed,
+                            testState.target.label(),
+                            testState.reason
+                        ),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
-            ForwardTargetEditor(
-                label = stringResource(R.string.forward_target_webhook),
-                selected = ForwardTargetType.WEBHOOK in targets,
-                onSelectedChange = { targets = targets.toggle(ForwardTargetType.WEBHOOK, it) },
-                testState = testState,
-                targetType = ForwardTargetType.WEBHOOK,
-                testEnabled = config.isConfigured(ForwardTargetType.WEBHOOK),
-                onTest = onTest
-            )
-            if (ForwardTargetType.WEBHOOK in targets) {
-                OutlinedTextField(
-                    value = webhookUrl,
-                    onValueChange = { webhookUrl = it; savedMessage = null },
-                    label = { Text(stringResource(R.string.forward_webhook_url_label)) },
-                    isError = webhookInvalid,
-                    supportingText = if (webhookInvalid) {
-                        { Text(stringResource(R.string.forward_https_required)) }
-                    } else {
-                        null
-                    },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            ForwardTargetEditor(
-                label = stringResource(R.string.forward_target_telegram),
-                selected = ForwardTargetType.TELEGRAM in targets,
-                onSelectedChange = { targets = targets.toggle(ForwardTargetType.TELEGRAM, it) },
-                testState = testState,
-                targetType = ForwardTargetType.TELEGRAM,
-                testEnabled = config.isConfigured(ForwardTargetType.TELEGRAM),
-                onTest = onTest
-            )
-            if (ForwardTargetType.TELEGRAM in targets) {
-                OutlinedTextField(
-                    value = telegramToken,
-                    onValueChange = { telegramToken = it; savedMessage = null },
-                    label = { Text(stringResource(R.string.forward_telegram_token_label)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = telegramChat,
-                    onValueChange = { telegramChat = it; savedMessage = null },
-                    label = { Text(stringResource(R.string.forward_telegram_chat_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            when (testState) {
-                ForwardTestState.Idle -> HintText(stringResource(R.string.forward_secret_storage_hint))
-                is ForwardTestState.Running -> HintText(stringResource(R.string.forward_testing))
-                is ForwardTestState.Success -> HintText(
-                    text = stringResource(R.string.forward_test_success, testState.target.label()),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                is ForwardTestState.Failure -> HintText(
-                    text = stringResource(
-                        R.string.forward_test_failed,
-                        testState.target.label(),
-                        testState.reason
-                    ),
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-        }
 
-        SectionCard(title = stringResource(R.string.forward_rule_title)) {
-            HintText(stringResource(R.string.forward_rule_presets_title))
-            listOf(
-                ForwardPreset.VERIFICATION_CODE to R.string.forward_preset_verification_code,
-                ForwardPreset.URGENT_NOTICE to R.string.forward_preset_urgent_notice
-            ).forEach { (preset, label) ->
-                CheckboxRow(
-                    text = stringResource(label),
-                    checked = preset in presets,
-                    onCheckedChange = {
-                        presets = if (it) presets + preset else presets - preset
-                        savedMessage = null
-                    }
-                )
-            }
-            OutlinedTextField(
-                value = keywordPattern,
-                onValueChange = { keywordPattern = it; savedMessage = null },
-                label = { Text(stringResource(R.string.forward_rule_keyword_label)) },
-                isError = keywordInvalid,
-                supportingText = if (keywordInvalid) {
-                    { Text(stringResource(R.string.forward_rule_regex_invalid)) }
-                } else {
-                    null
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = senderPattern,
-                onValueChange = { senderPattern = it; savedMessage = null },
-                label = { Text(stringResource(R.string.forward_rule_sender_label)) },
-                isError = senderInvalid,
-                supportingText = if (senderInvalid) {
-                    { Text(stringResource(R.string.forward_rule_regex_invalid)) }
-                } else {
-                    null
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = packages,
-                onValueChange = { packages = it; savedMessage = null },
-                label = { Text(stringResource(R.string.forward_rule_packages_label)) },
-                supportingText = { Text(stringResource(R.string.forward_rule_packages_hint)) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        SectionCard(title = stringResource(R.string.forward_presence_title)) {
-            SwitchRow(
-                title = stringResource(R.string.forward_rule_only_locked),
-                description = stringResource(R.string.forward_rule_only_locked_desc),
-                checked = onlyLocked,
-                onCheckedChange = { onlyLocked = it; savedMessage = null }
-            )
-            if (onlyLocked) {
-                ChoiceChips(
-                    label = stringResource(R.string.forward_confirm_delay_title),
-                    options = listOf(
-                        0 to stringResource(R.string.forward_delay_none),
-                        10 to stringResource(R.string.forward_delay_seconds, 10),
-                        30 to stringResource(R.string.forward_delay_seconds, 30),
-                        60 to stringResource(R.string.forward_delay_minutes, 1),
-                        120 to stringResource(R.string.forward_delay_minutes, 2)
-                    ),
-                    selected = confirmDelaySeconds,
-                    onSelect = { confirmDelaySeconds = it; savedMessage = null }
-                )
-                HintText(stringResource(R.string.forward_confirm_delay_desc))
-                ChoiceChips(
-                    label = stringResource(R.string.forward_min_away_title),
-                    options = listOf(
-                        0 to stringResource(R.string.forward_away_any),
-                        1 to stringResource(R.string.forward_delay_minutes, 1),
-                        5 to stringResource(R.string.forward_delay_minutes, 5),
-                        15 to stringResource(R.string.forward_delay_minutes, 15)
-                    ),
-                    selected = minAwayMinutes,
-                    onSelect = { minAwayMinutes = it; savedMessage = null }
-                )
-                HintText(stringResource(R.string.forward_min_away_desc))
-            }
-        }
-
-        SectionCard {
-            HintText(stringResource(R.string.forward_rule_priority_title))
-            Column(Modifier.selectableGroup()) {
+            SectionCard(title = stringResource(R.string.forward_rule_title)) {
+                HintText(stringResource(R.string.forward_rule_presets_title))
                 listOf(
+                    ForwardPreset.VERIFICATION_CODE to R.string.forward_preset_verification_code,
+                    ForwardPreset.URGENT_NOTICE to R.string.forward_preset_urgent_notice
+                ).forEach { (preset, label) ->
+                    CheckboxRow(
+                        text = stringResource(label),
+                        checked = preset in presets,
+                        onCheckedChange = {
+                            presets = if (it) presets + preset else presets - preset
+                            savedMessage = null
+                        }
+                    )
+                }
+                OutlinedTextField(
+                    value = keywordPattern,
+                    onValueChange = { keywordPattern = it; savedMessage = null },
+                    label = { Text(stringResource(R.string.forward_rule_keyword_label)) },
+                    isError = keywordInvalid,
+                    supportingText = if (keywordInvalid) {
+                        { Text(stringResource(R.string.forward_rule_regex_invalid)) }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = senderPattern,
+                    onValueChange = { senderPattern = it; savedMessage = null },
+                    label = { Text(stringResource(R.string.forward_rule_sender_label)) },
+                    isError = senderInvalid,
+                    supportingText = if (senderInvalid) {
+                        { Text(stringResource(R.string.forward_rule_regex_invalid)) }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = packages,
+                    onValueChange = { packages = it; savedMessage = null },
+                    label = { Text(stringResource(R.string.forward_rule_packages_label)) },
+                    supportingText = { Text(stringResource(R.string.forward_rule_packages_hint)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            SectionCard(title = stringResource(R.string.forward_presence_title)) {
+                SwitchRow(
+                    title = stringResource(R.string.forward_rule_only_locked),
+                    description = stringResource(R.string.forward_rule_only_locked_desc),
+                    checked = onlyLocked,
+                    onCheckedChange = { onlyLocked = it; savedMessage = null }
+                )
+                ExpandableSection(visible = onlyLocked) {
+                    ChoiceChips(
+                        label = stringResource(R.string.forward_confirm_delay_title),
+                        options = listOf(
+                            0 to stringResource(R.string.forward_delay_none),
+                            10 to stringResource(R.string.forward_delay_seconds, 10),
+                            30 to stringResource(R.string.forward_delay_seconds, 30),
+                            60 to stringResource(R.string.forward_delay_minutes, 1),
+                            120 to stringResource(R.string.forward_delay_minutes, 2)
+                        ),
+                        selected = confirmDelaySeconds,
+                        onSelect = { confirmDelaySeconds = it; savedMessage = null }
+                    )
+                    HintText(stringResource(R.string.forward_confirm_delay_desc))
+                    ChoiceChips(
+                        label = stringResource(R.string.forward_min_away_title),
+                        options = listOf(
+                            0 to stringResource(R.string.forward_away_any),
+                            1 to stringResource(R.string.forward_delay_minutes, 1),
+                            5 to stringResource(R.string.forward_delay_minutes, 5),
+                            15 to stringResource(R.string.forward_delay_minutes, 15)
+                        ),
+                        selected = minAwayMinutes,
+                        onSelect = { minAwayMinutes = it; savedMessage = null }
+                    )
+                    HintText(stringResource(R.string.forward_min_away_desc))
+                }
+            }
+
+            SectionCard(title = stringResource(R.string.forward_rule_priority_title)) {
+                val options = listOf(
                     null to R.string.forward_rule_priority_any,
-                    Priority.HIGH to R.string.forward_rule_priority_high,
-                    Priority.NORMAL to R.string.forward_rule_priority_normal
-                ).forEach { (priority, label) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = minPriority == priority,
-                                role = Role.RadioButton,
-                                onClick = { minPriority = priority; savedMessage = null }
+                    Priority.NORMAL to R.string.forward_rule_priority_normal,
+                    Priority.HIGH to R.string.forward_rule_priority_high
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    options.forEachIndexed { idx, (priority, labelRes) ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = idx,
+                                count = options.size
                             ),
-                        verticalAlignment = Alignment.CenterVertically
+                            selected = minPriority == priority,
+                            onClick = {
+                                minPriority = priority
+                                savedMessage = null
+                            }
+                        ) {
+                            Text(
+                                text = stringResource(labelRes),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (BuildConfig.SMS_BROADCAST_ENABLED) {
+                SectionCard {
+                    HintText(stringResource(R.string.forward_sms_hint))
+                    OutlinedButton(
+                        onClick = {
+                            smsPermissionLauncher.launch(
+                                arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_PHONE_STATE)
+                            )
+                        },
+                        enabled = !smsGranted,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        RadioButton(selected = minPriority == priority, onClick = null)
                         Text(
-                            text = stringResource(label),
-                            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
-                            style = MaterialTheme.typography.bodyLarge
+                            stringResource(
+                                if (smsGranted) R.string.forward_sms_granted else R.string.forward_sms_grant
+                            )
                         )
                     }
                 }
             }
-        }
 
-        if (BuildConfig.SMS_BROADCAST_ENABLED) {
-            SectionCard {
-                HintText(stringResource(R.string.forward_sms_hint))
-                OutlinedButton(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
                     onClick = {
-                        smsPermissionLauncher.launch(
-                            arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_PHONE_STATE)
+                        val saved = onSave(
+                            config.copy(
+                                rule = draftRule,
+                                bark = BarkConfig(barkServer, barkKey),
+                                webhook = WebhookConfig(webhookUrl),
+                                telegram = TelegramConfig(telegramToken, telegramChat)
+                            )
+                        )
+                        savedMessage = resources.getString(
+                            if (saved) R.string.forward_saved else R.string.forward_save_failed
                         )
                     },
-                    enabled = !smsGranted,
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = canSave,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("forward_save_button")
                 ) {
-                    Text(
-                        stringResource(
-                            if (smsGranted) R.string.forward_sms_granted else R.string.forward_sms_grant
-                        )
-                    )
+                    Text(stringResource(R.string.forward_save))
                 }
+                savedMessage?.let { HintText(it, color = MaterialTheme.colorScheme.primary) }
+                HintText(
+                    text = stringResource(R.string.forward_rom_hint),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    val saved = onSave(
-                        config.copy(
-                            rule = draftRule,
-                            bark = BarkConfig(barkServer, barkKey),
-                            webhook = WebhookConfig(webhookUrl),
-                            telegram = TelegramConfig(telegramToken, telegramChat)
-                        )
-                    )
-                    savedMessage = context.getString(
-                        if (saved) R.string.forward_saved else R.string.forward_save_failed
-                    )
-                },
-                enabled = canSave,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.forward_save))
-            }
-            savedMessage?.let { HintText(it, color = MaterialTheme.colorScheme.primary) }
-            HintText(
-                text = stringResource(R.string.forward_rom_hint),
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
         }
     }
 
@@ -448,13 +465,17 @@ private fun ChoiceChips(
     selected: Int,
     onSelect: (Int) -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(text = label, style = MaterialTheme.typography.bodyLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { (value, text) ->
                 FilterChip(
                     selected = value == selected,
-                    onClick = { onSelect(value) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(value)
+                    },
                     label = { Text(text) }
                 )
             }
@@ -469,12 +490,19 @@ private fun CheckboxRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
-        modifier = modifier.toggleable(
-            value = checked,
-            role = Role.Checkbox,
-            onValueChange = onCheckedChange
-        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .toggleable(
+                value = checked,
+                role = Role.Checkbox,
+                onValueChange = { next ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(next)
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(checked = checked, onCheckedChange = null)

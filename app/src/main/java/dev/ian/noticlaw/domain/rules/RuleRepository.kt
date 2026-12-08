@@ -33,11 +33,8 @@ class RuleRepository(
     fun isMonitored(packageName: String): Boolean =
         packageName in _configuration.value.monitoredPackages
 
-    fun setMonitored(packageName: String, monitored: Boolean, maximumApps: Int): Boolean {
+    fun setMonitored(packageName: String, monitored: Boolean) {
         val updated = _configuration.value.monitoredPackages.toMutableSet()
-        if (monitored && packageName !in updated && updated.size >= maximumApps) {
-            return false
-        }
         if (monitored) {
             updated.add(packageName)
         } else {
@@ -45,7 +42,6 @@ class RuleRepository(
         }
         preferences.edit { putStringSet(KEY_MONITORED_PACKAGES, updated) }
         _configuration.value = loadConfiguration()
-        return true
     }
 
     fun saveSemanticRule(packageName: String, rule: String) {

@@ -53,13 +53,6 @@ android {
             buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "false")
             buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
         }
-        create("play") {
-            dimension = "distribution"
-            buildConfigField("String", "DISTRIBUTION", "\"play\"")
-            buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
-            buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "false")
-            buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
-        }
     }
 
     signingConfigs {
@@ -81,7 +74,7 @@ android {
                 "proguard-rules.pro"
             )
             // Applies to every flavor's release variant; flavors do not override
-            // signing configs, so dev/oss/play releases all share one identity.
+            // signing configs, so dev/oss releases share one identity.
             if (releaseStoreFilePath != null) {
                 signingConfig = signingConfigs.getByName("noticlawRelease")
             }
@@ -107,6 +100,8 @@ dependencies {
     // Core Android
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
 
     // Compose
@@ -115,6 +110,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.core)
+    implementation(libs.androidx.compose.animation)
 
     // Coroutines
     implementation(libs.kotlinx.coroutines.android)

@@ -94,8 +94,8 @@ object SystemSettings {
         }
     }
 
-    // The direct request dialog is only allowed when the permission is declared; the
-    // play flavor strips it, so it falls back to the system-wide optimization list.
+    // The direct request dialog is only allowed when the permission is declared;
+    // otherwise fall back to the system-wide optimization list.
     @SuppressLint("BatteryLife")
     private fun batteryOptimization(context: Context): List<Intent> = buildList {
         val canRequestDirectly = ContextCompat.checkSelfPermission(
