@@ -17,6 +17,13 @@ interface LiteRtEngine {
     suspend fun generate(prompt: String): String
 
     /**
+     * Runs freeform generation without the notification-classification regex constraint,
+     * used for local structured tasks such as VocalLab corpus synthesis.
+     */
+    suspend fun generateFreeform(prompt: String, maxOutputTokens: Int = 512): String =
+        generate(prompt)
+
+    /**
      * Called when an inference request timed out. Native generation may still be
      * running in the background, so implementations should defer any cleanup until
      * the next [generate] call rather than touching the live engine here.

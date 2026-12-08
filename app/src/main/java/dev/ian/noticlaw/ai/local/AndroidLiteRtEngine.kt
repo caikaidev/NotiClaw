@@ -84,7 +84,38 @@ class AndroidLiteRtEngine(
     override val backendFallbackReason: String?
         get() = _backendStatus.value.fallbackReason
 
-    override suspend fun generate(prompt: String): String = withContext(Dispatchers.Default) {
+    override suspend fun generate(prompt: String): String =
+        runGeneration(
+            prompt = prompt,
+            conversationConfig = CONVERSATION_CONFIG,
+            responseFormat = ANALYSIS_RESPONSE_FORMAT
+        )
+
+    override suspend fun generateFreeform(prompt: String, maxOutputTokens: Int): String =
+        runGeneration(
+            prompt = prompt,
+            conversationConfig = ConversationConfig(
+                samplerConfig = SamplerConfig(
+                    topK = 20,
+                    topP = 0.9,
+                    temperature = 0.2,
+                    seed = 0
+                ),
+                maxOutputToken = maxOutputTokens,
+                thinkingConfig = ThinkingConfig(
+                    enableThinking = false,
+                    thinkingTokenBudget = 0
+                ),
+                enableResponseFormat = false
+            ),
+            responseFormat = null
+        )
+
+    private suspend fun runGeneration(
+        prompt: String,
+        conversationConfig: ConversationConfig,
+        responseFormat: ResponseFormat?
+    ): String = withContext(Dispatchers.Default) {
         generationMutex.withLock {
             val model = modelManager.activeModel()
                 ?: error("No compatible local model has been imported.")
@@ -99,11 +130,15 @@ class AndroidLiteRtEngine(
                 )
                 try {
                     val localEngine = initializedEngine(model, backend)
-                    val response = localEngine.createConversation(CONVERSATION_CONFIG).use { conversation ->
-                        conversation.sendMessage(
-                            prompt,
-                            responseFormat = ANALYSIS_RESPONSE_FORMAT
-                        ).toString()
+                    val response = localEngine.createConversation(conversationConfig).use { conversation ->
+                        if (responseFormat != null) {
+                            conversation.sendMessage(
+                                prompt,
+                                responseFormat = responseFormat
+                            ).toString()
+                        } else {
+                            conversation.sendMessage(prompt).toString()
+                        }
                     }
                     cacheSuccessfulBackend(model, backend)
                     _backendStatus.value = ModelBackendStatus(

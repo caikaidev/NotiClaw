@@ -8,14 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [AuditLogEntity::class, RawNotificationEntity::class],
-    version = 6,
+    entities = [AuditLogEntity::class, RawNotificationEntity::class, CorpusEntryEntity::class],
+    version = 8,
     exportSchema = false
 )
 abstract class NotiClawDatabase : RoomDatabase() {
 
     abstract fun auditLogDao(): AuditLogDao
     abstract fun rawNotificationDao(): RawNotificationDao
+    abstract fun corpusDao(): CorpusDao
 
     companion object {
         @Volatile
@@ -28,7 +29,15 @@ abstract class NotiClawDatabase : RoomDatabase() {
                     NotiClawDatabase::class.java,
                     "noticlaw.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
+                    )
                     .build()
                     .also { INSTANCE = it }
             }
@@ -119,6 +128,48 @@ abstract class NotiClawDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE audit_log ADD COLUMN modelDurationMillis INTEGER"
                 )
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `corpus_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `fingerprint` TEXT NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `difficulty` TEXT NOT NULL,
+                        `style` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `cjkCharCount` INTEGER NOT NULL,
+                        `estimatedDurationSec` REAL NOT NULL,
+                        `tags` TEXT NOT NULL,
+                        `qualityScore` INTEGER NOT NULL,
+                        `sourcePackage` TEXT,
+                        `sourceAppName` TEXT,
+                        `occurrenceCount` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `lastSeenAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_corpus_entries_fingerprint` ON `corpus_entries` (`fingerprint`)"
+                )
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `titleZh` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `englishText` TEXT")
+                db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `vocalLabLevel` TEXT")
+                db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `ipaUs` TEXT")
+                db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `ipaUk` TEXT")
+                db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `focusHintZh` TEXT")
+                db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `chunksJson` TEXT")
             }
         }
     }

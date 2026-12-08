@@ -40,9 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -50,6 +52,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ui.components.GroupDivider
 import dev.ian.noticlaw.ui.components.HintText
 import dev.ian.noticlaw.ui.components.NavigationGroup
 import dev.ian.noticlaw.ui.components.NavigationRow
@@ -61,10 +64,12 @@ import dev.ian.noticlaw.ui.utils.PermissionUtils
 fun HomeScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToAuditLog: () -> Unit,
+    onNavigateToCorpus: () -> Unit,
     viewModel: HomeViewModel = viewModel()
 ) {
     val totalCount by viewModel.totalCount.collectAsState(initial = 0)
     val noiseCount by viewModel.noiseCount.collectAsState(initial = 0)
+    val corpusCount by viewModel.corpusCount.collectAsState(initial = 0)
     val monitoredCount by viewModel.monitoredCount.collectAsState(initial = 0)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -174,6 +179,17 @@ fun HomeScreen(
                     title = stringResource(R.string.audit_log_title),
                     summary = stringResource(R.string.audit_log_summary),
                     onClick = onNavigateToAuditLog
+                )
+                GroupDivider()
+                NavigationRow(
+                    icon = ImageVector.vectorResource(R.drawable.ic_corpus_book),
+                    title = stringResource(R.string.corpus_title),
+                    summary = if (corpusCount > 0) {
+                        stringResource(R.string.corpus_home_summary_count, corpusCount)
+                    } else {
+                        stringResource(R.string.corpus_home_summary_empty)
+                    },
+                    onClick = onNavigateToCorpus
                 )
             }
         }

@@ -7,6 +7,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import dev.ian.noticlaw.ui.auditlog.AuditLogScreen
+import dev.ian.noticlaw.ui.corpus.CorpusScreen
 import dev.ian.noticlaw.ui.home.HomeScreen
 import dev.ian.noticlaw.ui.onboarding.OnboardingStore
 import dev.ian.noticlaw.ui.onboarding.PermissionOnboardingScreen
@@ -38,7 +39,8 @@ fun NotiClawNavGraph(navController: NavHostController) {
         composable(Routes.HOME) {
             HomeScreen(
                 onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
-                onNavigateToAuditLog = { navController.navigate(Routes.AUDIT_LOG) }
+                onNavigateToAuditLog = { navController.navigate(Routes.AUDIT_LOG) },
+                onNavigateToCorpus = { navController.navigate(Routes.CORPUS) }
             )
         }
         composable(Routes.SETTINGS) {
@@ -49,6 +51,9 @@ fun NotiClawNavGraph(navController: NavHostController) {
         }
         composable(Routes.AUDIT_LOG) {
             AuditLogScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.CORPUS) {
+            CorpusScreen(onBack = { navController.popBackStack() })
         }
     }
 }

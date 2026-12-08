@@ -57,7 +57,9 @@ class NotiGatewayService : NotificationListenerService() {
             return
         }
         val app = application as NotiClawApp
-        if (!app.ruleRepository.isMonitored(sbn.packageName)) {
+        val isMonitored = app.ruleRepository.isMonitored(sbn.packageName)
+        val collectCorpusOnly = !isMonitored && app.corpusRepository.shouldCollectFromUnmonitored()
+        if (!isMonitored && !collectCorpusOnly) {
             Timber.d(
                 "event=notification_skipped reason=unmonitored package=%s key=%s",
                 sbn.packageName,
@@ -77,6 +79,25 @@ class NotiGatewayService : NotificationListenerService() {
                 sbn.postTime
             )
         }.getOrNull() ?: return
+
+        if (collectCorpusOnly) {
+            serviceScope.launch {
+                runCatching {
+                    app.corpusRepository.collectFromNotification(
+                        notification = notification,
+                        isMonitoredApp = false
+                    )
+                }.onFailure {
+                    Timber.w(
+                        it,
+                        "event=corpus_collect_failed package=%s key=%s",
+                        notification.packageName,
+                        notification.key
+                    )
+                }
+            }
+            return
+        }
 
         val job = serviceScope.launch {
             runCatching {

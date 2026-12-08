@@ -1,6 +1,7 @@
 package dev.ian.noticlaw.service
 
 import android.os.SystemClock
+import dev.ian.noticlaw.corpus.CorpusRepository
 import dev.ian.noticlaw.data.local.AuditLogEntity
 import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.data.local.RawNotificationEntity
@@ -20,7 +21,8 @@ class NotificationProcessor(
     private val ruleProvider: RuleProvider,
     private val decisionPipeline: NotificationDecisionPipeline,
     private val actionExecutor: NotificationActionExecutor,
-    private val forwardCoordinator: ForwardCoordinator? = null
+    private val forwardCoordinator: ForwardCoordinator? = null,
+    private val corpusRepository: CorpusRepository? = null
 ) {
     suspend fun process(notification: NormalizedNotification) {
         val processingStartedAt = System.currentTimeMillis()
@@ -55,6 +57,12 @@ class NotificationProcessor(
             notification.key,
             rawId
         )
+
+        runCatching {
+            corpusRepository?.collectFromNotification(notification, isMonitoredApp = true)
+        }.onFailure {
+            Timber.w(it, "event=corpus_collect_failed package=%s key=%s", notification.packageName, notification.key)
+        }
 
         val decision = decisionPipeline.decide(
             notification = notification,

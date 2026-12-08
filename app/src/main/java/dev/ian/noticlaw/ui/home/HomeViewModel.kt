@@ -13,6 +13,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     val totalCount: Flow<Int> = db.auditLogDao().count()
     val noiseCount: Flow<Int> = db.auditLogDao().noiseCount()
+    val corpusCount: Flow<Int> = app.corpusRepository.observeActiveCount()
     val monitoredCount: Flow<Int> =
         app.ruleRepository.configuration.map { it.monitoredPackages.size }
 }

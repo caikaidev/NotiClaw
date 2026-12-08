@@ -9,6 +9,10 @@ import dev.ian.noticlaw.ai.remote.HttpChatCompletionTransport
 import dev.ian.noticlaw.ai.remote.RemoteAiConfigStore
 import dev.ian.noticlaw.ai.remote.RemoteChatAnalyzer
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
+import dev.ian.noticlaw.corpus.CorpusConfigStore
+import dev.ian.noticlaw.corpus.CorpusRepository
+import dev.ian.noticlaw.corpus.VocalLabCorpusExporter
+import dev.ian.noticlaw.corpus.VocalLabCorpusSynthesizer
 import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.diagnostics.DiagnosticFileTree
 import dev.ian.noticlaw.domain.analyzer.DecisionMerger
@@ -75,6 +79,14 @@ class NotiClawApp : Application() {
         private set
     lateinit var deviceStateChecker: DeviceStateChecker
         private set
+    lateinit var corpusConfigStore: CorpusConfigStore
+        private set
+    lateinit var corpusRepository: CorpusRepository
+        private set
+    lateinit var corpusExporter: VocalLabCorpusExporter
+        private set
+    lateinit var corpusSynthesizer: VocalLabCorpusSynthesizer
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -138,6 +150,14 @@ class NotiClawApp : Application() {
             deduplicator = ForwardDeduplicator(),
             scheduler = WorkManagerForwardScheduler(this)
         )
+        corpusConfigStore = CorpusConfigStore(this)
+        corpusRepository = CorpusRepository(database, corpusConfigStore)
+        corpusExporter = VocalLabCorpusExporter(this, corpusRepository)
+        corpusSynthesizer = VocalLabCorpusSynthesizer(
+            localEngine = localModelEngine,
+            remoteConfig = remoteAiConfigStore.config,
+            remoteTransport = remoteTransport
+        )
         Timber.i(
             "event=app_started version=%s(%d) distribution=%s debug=%s sdk=%d",
             BuildConfig.VERSION_NAME,
@@ -154,7 +174,8 @@ class NotiClawApp : Application() {
             ruleProvider = ruleProvider,
             decisionPipeline = decisionPipeline,
             actionExecutor = ActionEngine(context = this, canceller = canceller),
-            forwardCoordinator = forwardCoordinator
+            forwardCoordinator = forwardCoordinator,
+            corpusRepository = corpusRepository
         )
 
     override fun onTrimMemory(level: Int) {
