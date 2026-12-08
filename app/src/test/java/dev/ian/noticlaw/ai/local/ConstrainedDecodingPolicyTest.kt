@@ -48,6 +48,12 @@ class ConstrainedDecodingPolicyTest {
         ).joinToString("\n")
 
         assertTrue(regex.matches(valid))
+        assertTrue(ConstrainedDecodingPolicy.isUsableConstrainedAnalysisOutput(valid))
+        assertFalse(
+            ConstrainedDecodingPolicy.isUsableConstrainedAnalysisOutput(
+                "The model can follow the required output format"
+            )
+        )
         assertFalse(ConstrainedDecodingPolicy.ANALYSIS_RESPONSE_REGEX.contains("{1,120}"))
         assertFalse(ConstrainedDecodingPolicy.ANALYSIS_RESPONSE_REGEX.contains("{1,200}"))
     }

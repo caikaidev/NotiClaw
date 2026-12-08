@@ -29,6 +29,13 @@ internal object ConstrainedDecodingPolicy {
         "</grammar>"
     )
 
+    fun isUsableConstrainedAnalysisOutput(
+        response: String,
+        responseParser: ModelResponseParser = ModelResponseParser()
+    ): Boolean = runCatching {
+        responseParser.parse(response)
+    }.isSuccess
+
     fun isConstrainedDecodingFailure(throwable: Throwable): Boolean {
         val visited = HashSet<Throwable>()
         val queue = ArrayDeque<Throwable>()

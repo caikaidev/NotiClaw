@@ -200,11 +200,28 @@ class AndroidLiteRtEngine(
             }
         }
         return try {
-            localEngine.createConversation(conversationConfig).use { conversation ->
+            val constrainedResponse = localEngine.createConversation(conversationConfig).use { conversation ->
                 conversation.sendMessage(
                     prompt,
                     responseFormat = responseFormat
                 ).toString()
+            }
+            if (
+                unconstrainedFallbackConfig != null &&
+                !ConstrainedDecodingPolicy.isUsableConstrainedAnalysisOutput(constrainedResponse)
+            ) {
+                disableConstrainedDecodingForModel(model)
+                Timber.w(
+                    "event=model_constrained_decoding_unusable_output model=%s backend=%s responseChars=%d",
+                    model.file.name,
+                    backend,
+                    constrainedResponse.length
+                )
+                localEngine.createConversation(unconstrainedFallbackConfig).use { conversation ->
+                    conversation.sendMessage(prompt).toString()
+                }
+            } else {
+                constrainedResponse
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -383,7 +400,7 @@ class AndroidLiteRtEngine(
         )
         val UNCONSTRAINED_ANALYSIS_CONFIG = ConversationConfig(
             samplerConfig = ANALYSIS_SAMPLER_CONFIG,
-            maxOutputToken = 128,
+            maxOutputToken = 256,
             thinkingConfig = ANALYSIS_THINKING_CONFIG,
             enableResponseFormat = false
         )
