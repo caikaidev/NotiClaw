@@ -90,11 +90,13 @@ class ModelHealthChecker(
         private const val MAX_RESPONSE_PREVIEW_CHARS = 2_000
         private const val MAX_FAILURE_PREVIEW_CHARS = 300
         private val HEALTH_CHECK_PROMPT = """
-            This is a local model health check. Do not think, do not use <think> tags, output only the answer. Return exactly four lines:
+            This is a local model health check. Do not think, do not use <think> tags, output only the answer.
+            Return exactly four lines matching this example:
             PRIORITY: NORMAL
             SUMMARY: Local model health check completed
             CONFIDENCE: 1.0
             REASON: The model can follow the required output format
+            Output only those four lines now.
         """.trimIndent()
     }
 }

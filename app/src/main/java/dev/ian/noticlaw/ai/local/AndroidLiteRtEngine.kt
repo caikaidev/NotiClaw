@@ -145,9 +145,9 @@ class AndroidLiteRtEngine(
                     fallbackReason = gpuFailure?.diagnosticMessage()
                 )
                 try {
-                    val localEngine = initializedEngine(model, backend)
+                    val acquired = initializedEngine(model, backend)
                     val result = sendMessageWithConstraintFallback(
-                        localEngine = localEngine,
+                        acquired = acquired,
                         model = model,
                         backend = backend,
                         prompt = prompt,
@@ -196,7 +196,7 @@ class AndroidLiteRtEngine(
     }
 
     private suspend fun sendMessageWithConstraintFallback(
-        localEngine: Engine,
+        acquired: AcquiredEngine,
         model: LocalModelInfo,
         backend: ModelExecutionBackend,
         prompt: String,
@@ -206,31 +206,25 @@ class AndroidLiteRtEngine(
         includeDiagnostics: Boolean
     ): HealthCheckGenerationResult {
         if (responseFormat == null) {
-            val turn = executeUnconstrainedTurn(localEngine, conversationConfig, prompt, includeDiagnostics)
+            val turn = executeUnconstrainedTurn(acquired.engine, conversationConfig, prompt, includeDiagnostics)
             return HealthCheckGenerationResult(
                 output = turn.output,
                 diagnostics = if (includeDiagnostics) turn.toDiagnostics("freeform", null) else null
             )
         }
         if (unconstrainedFallbackConfig != null && isConstrainedDecodingDisabled(model)) {
-            val turn = executeUnconstrainedTurn(
-                localEngine = localEngine,
-                config = unconstrainedFallbackConfig,
+            return executeUnconstrainedWithFreshRetry(
+                acquired = acquired,
+                model = model,
+                backend = backend,
                 prompt = prompt,
+                config = unconstrainedFallbackConfig,
                 includeDiagnostics = includeDiagnostics
-            )
-            return HealthCheckGenerationResult(
-                output = turn.output,
-                diagnostics = if (includeDiagnostics) {
-                    turn.toDiagnostics("unconstrained_cached", null)
-                } else {
-                    null
-                }
             )
         }
         return try {
             val constrainedTurn = executeConstrainedTurn(
-                localEngine = localEngine,
+                localEngine = acquired.engine,
                 config = conversationConfig,
                 prompt = prompt,
                 responseFormat = responseFormat,
@@ -247,8 +241,10 @@ class AndroidLiteRtEngine(
                     backend,
                     constrainedTurn.output.length
                 )
+                closeInitializedEngine()
+                val freshEngine = initializedEngine(model, backend).engine
                 val fallbackTurn = executeUnconstrainedTurn(
-                    localEngine = localEngine,
+                    localEngine = freshEngine,
                     config = unconstrainedFallbackConfig,
                     prompt = prompt,
                     includeDiagnostics = includeDiagnostics
@@ -261,7 +257,7 @@ class AndroidLiteRtEngine(
                 HealthCheckGenerationResult(
                     output = fallbackTurn.output,
                     diagnostics = if (includeDiagnostics) {
-                        fallbackTurn.toDiagnostics("constrained->unconstrained", constrainedSummary)
+                        fallbackTurn.toDiagnostics("constrained->unconstrained_fresh", constrainedSummary)
                     } else {
                         null
                     }
@@ -292,8 +288,10 @@ class AndroidLiteRtEngine(
                 model.file.name,
                 backend
             )
+            closeInitializedEngine()
+            val freshEngine = initializedEngine(model, backend).engine
             val fallbackTurn = executeUnconstrainedTurn(
-                localEngine = localEngine,
+                localEngine = freshEngine,
                 config = unconstrainedFallbackConfig,
                 prompt = prompt,
                 includeDiagnostics = includeDiagnostics
@@ -306,12 +304,70 @@ class AndroidLiteRtEngine(
             HealthCheckGenerationResult(
                 output = fallbackTurn.output,
                 diagnostics = if (includeDiagnostics) {
-                    fallbackTurn.toDiagnostics("constrained_err->unconstrained", constrainedSummary)
+                    fallbackTurn.toDiagnostics("constrained_err->unconstrained_fresh", constrainedSummary)
                 } else {
                     null
                 }
             )
         }
+    }
+
+    private suspend fun executeUnconstrainedWithFreshRetry(
+        acquired: AcquiredEngine,
+        model: LocalModelInfo,
+        backend: ModelExecutionBackend,
+        prompt: String,
+        config: ConversationConfig,
+        includeDiagnostics: Boolean
+    ): HealthCheckGenerationResult {
+        val turn = executeUnconstrainedTurn(
+            localEngine = acquired.engine,
+            config = config,
+            prompt = prompt,
+            includeDiagnostics = includeDiagnostics
+        )
+        if (
+            acquired.reused &&
+            !ConstrainedDecodingPolicy.isUsableConstrainedAnalysisOutput(turn.output)
+        ) {
+            markFreshEngineRequired(model)
+            Timber.w(
+                "event=model_reused_engine_unusable_output_retry model=%s backend=%s responseChars=%d",
+                model.file.name,
+                backend,
+                turn.output.length
+            )
+            closeInitializedEngine()
+            val freshEngine = initializedEngine(model, backend).engine
+            val retriedTurn = executeUnconstrainedTurn(
+                localEngine = freshEngine,
+                config = config,
+                prompt = prompt,
+                includeDiagnostics = includeDiagnostics
+            )
+            val reusedSummary = if (includeDiagnostics) {
+                "reused_unusable(len=${turn.output.length},preview=\"${ConstrainedDecodingPolicy.compactPreview(turn.output, 80)}\")"
+            } else {
+                null
+            }
+            return HealthCheckGenerationResult(
+                output = retriedTurn.output,
+                diagnostics = if (includeDiagnostics) {
+                    retriedTurn.toDiagnostics("unconstrained_reused->fresh", reusedSummary)
+                } else {
+                    null
+                }
+            )
+        }
+        val mode = when {
+            isFreshEngineRequired(model) -> "unconstrained_fresh"
+            acquired.reused -> "unconstrained_cached_reused"
+            else -> "unconstrained_cached"
+        }
+        return HealthCheckGenerationResult(
+            output = turn.output,
+            diagnostics = if (includeDiagnostics) turn.toDiagnostics(mode, null) else null
+        )
     }
 
     private fun executeConstrainedTurn(
@@ -431,13 +487,16 @@ class AndroidLiteRtEngine(
         }
     }
 
-    suspend fun resetBackendSelection() {
+    suspend fun resetBackendSelection(clearCompatibilityFlags: Boolean = false) {
         generationMutex.withLock {
             preferences.edit {
                 remove(KEY_MODEL_FILE)
                 remove(KEY_BUILD_FINGERPRINT)
                 remove(KEY_BACKEND)
-                remove(KEY_CONSTRAINED_DISABLED_MODEL)
+                if (clearCompatibilityFlags) {
+                    remove(KEY_CONSTRAINED_DISABLED_MODEL)
+                    remove(KEY_FRESH_ENGINE_REQUIRED_MODEL)
+                }
             }
             closeInitializedEngine()
             _backendStatus.value = ModelBackendStatus()
@@ -448,15 +507,16 @@ class AndroidLiteRtEngine(
     private suspend fun initializedEngine(
         model: LocalModelInfo,
         backend: ModelExecutionBackend
-    ): Engine = initializationMutex.withLock {
-        val resetRequired = reinitRequested.compareAndSet(true, false)
+    ): AcquiredEngine = initializationMutex.withLock {
+        val resetRequired = reinitRequested.compareAndSet(true, false) ||
+            isFreshEngineRequired(model)
         engine?.takeIf {
             !resetRequired &&
                 initializedModelPath == model.file.absolutePath &&
                 initializedBackend == backend
-        }?.let { return it }
+        }?.let { return AcquiredEngine(engine = it, reused = true) }
         if (resetRequired && engine != null) {
-            Timber.i("event=model_engine_reset reason=inference_timeout")
+            Timber.i("event=model_engine_reset reason=reinit_required")
         }
         engine?.close()
         Timber.i(
@@ -476,7 +536,7 @@ class AndroidLiteRtEngine(
             engine = it
             initializedModelPath = model.file.absolutePath
             initializedBackend = backend
-        }
+        }.let { AcquiredEngine(engine = it, reused = false) }
     }
 
     private suspend fun closeInitializedEngine() {
@@ -523,6 +583,20 @@ class AndroidLiteRtEngine(
         }
     }
 
+    private fun isFreshEngineRequired(model: LocalModelInfo): Boolean =
+        preferences.getString(KEY_FRESH_ENGINE_REQUIRED_MODEL, null) == model.file.name
+
+    private fun markFreshEngineRequired(model: LocalModelInfo) {
+        preferences.edit {
+            putString(KEY_FRESH_ENGINE_REQUIRED_MODEL, model.file.name)
+        }
+    }
+
+    private data class AcquiredEngine(
+        val engine: Engine,
+        val reused: Boolean
+    )
+
     private fun socModel(): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Build.SOC_MODEL
@@ -545,6 +619,7 @@ class AndroidLiteRtEngine(
         const val KEY_BACKEND = "backend"
         const val KEY_PREFERENCE = "backend_preference"
         const val KEY_CONSTRAINED_DISABLED_MODEL = "constrained_disabled_model"
+        const val KEY_FRESH_ENGINE_REQUIRED_MODEL = "fresh_engine_required_model"
         val DISABLE_THINKING_CONTEXT: Map<String, Any> = mapOf("enable_thinking" to false)
         val ANALYSIS_SAMPLER_CONFIG = SamplerConfig(
             topK = 1,
