@@ -102,11 +102,29 @@ class PromptBuilder(
 class ModelResponseParser {
     fun parse(response: String): AnalysisResult {
         val values = stripThinking(response).lineSequence()
-            .mapNotNull { line ->
-                val separator = line.indexOf(':')
-                if (separator <= 0) null
-                else line.substring(0, separator).trim().uppercase() to
-                    line.substring(separator + 1).trim()
+            .mapNotNull { rawLine ->
+                val line = rawLine.trim()
+                    .removePrefix("-")
+                    .removePrefix("*")
+                    .trim()
+                val separator = line.indexOfFirst { it == ':' || it == '：' }
+                if (separator <= 0) {
+                    null
+                } else {
+                    val key = line.substring(0, separator)
+                        .replace("*", "")
+                        .replace("`", "")
+                        .trim()
+                        .uppercase()
+                    val value = line.substring(separator + 1)
+                        .trim()
+                        .removePrefix("**")
+                        .trim()
+                        .removeSurrounding("**")
+                        .removeSurrounding("`")
+                        .trim()
+                    if (key.isEmpty()) null else key to value
+                }
             }
             .toMap()
         val priority = runCatching {

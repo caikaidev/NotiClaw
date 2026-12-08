@@ -88,7 +88,8 @@ class AndroidLiteRtEngine(
         runGeneration(
             prompt = prompt,
             conversationConfig = CONVERSATION_CONFIG,
-            responseFormat = ANALYSIS_RESPONSE_FORMAT
+            responseFormat = ANALYSIS_RESPONSE_FORMAT,
+            unconstrainedFallbackConfig = UNCONSTRAINED_ANALYSIS_CONFIG
         )
 
     override suspend fun generateFreeform(prompt: String, maxOutputTokens: Int): String =
@@ -114,7 +115,8 @@ class AndroidLiteRtEngine(
     private suspend fun runGeneration(
         prompt: String,
         conversationConfig: ConversationConfig,
-        responseFormat: ResponseFormat?
+        responseFormat: ResponseFormat?,
+        unconstrainedFallbackConfig: ConversationConfig? = null
     ): String = withContext(Dispatchers.Default) {
         generationMutex.withLock {
             val model = modelManager.activeModel()
@@ -130,16 +132,15 @@ class AndroidLiteRtEngine(
                 )
                 try {
                     val localEngine = initializedEngine(model, backend)
-                    val response = localEngine.createConversation(conversationConfig).use { conversation ->
-                        if (responseFormat != null) {
-                            conversation.sendMessage(
-                                prompt,
-                                responseFormat = responseFormat
-                            ).toString()
-                        } else {
-                            conversation.sendMessage(prompt).toString()
-                        }
-                    }
+                    val response = sendMessageWithConstraintFallback(
+                        localEngine = localEngine,
+                        model = model,
+                        backend = backend,
+                        prompt = prompt,
+                        conversationConfig = conversationConfig,
+                        responseFormat = responseFormat,
+                        unconstrainedFallbackConfig = unconstrainedFallbackConfig
+                    )
                     cacheSuccessfulBackend(model, backend)
                     _backendStatus.value = ModelBackendStatus(
                         phase = ModelBackendPhase.READY,
@@ -179,6 +180,54 @@ class AndroidLiteRtEngine(
         }
     }
 
+    private fun sendMessageWithConstraintFallback(
+        localEngine: Engine,
+        model: LocalModelInfo,
+        backend: ModelExecutionBackend,
+        prompt: String,
+        conversationConfig: ConversationConfig,
+        responseFormat: ResponseFormat?,
+        unconstrainedFallbackConfig: ConversationConfig?
+    ): String {
+        if (responseFormat == null) {
+            return localEngine.createConversation(conversationConfig).use { conversation ->
+                conversation.sendMessage(prompt).toString()
+            }
+        }
+        if (unconstrainedFallbackConfig != null && isConstrainedDecodingDisabled(model)) {
+            return localEngine.createConversation(unconstrainedFallbackConfig).use { conversation ->
+                conversation.sendMessage(prompt).toString()
+            }
+        }
+        return try {
+            localEngine.createConversation(conversationConfig).use { conversation ->
+                conversation.sendMessage(
+                    prompt,
+                    responseFormat = responseFormat
+                ).toString()
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            if (
+                unconstrainedFallbackConfig == null ||
+                !ConstrainedDecodingPolicy.isConstrainedDecodingFailure(failure)
+            ) {
+                throw failure
+            }
+            disableConstrainedDecodingForModel(model)
+            Timber.w(
+                failure,
+                "event=model_constrained_decoding_fallback model=%s backend=%s",
+                model.file.name,
+                backend
+            )
+            localEngine.createConversation(unconstrainedFallbackConfig).use { conversation ->
+                conversation.sendMessage(prompt).toString()
+            }
+        }
+    }
+
     /**
      * Flags the engine for re-initialization. A timed-out native inference may still
      * be holding the GPU, so the engine is only closed and rebuilt lazily inside
@@ -208,6 +257,7 @@ class AndroidLiteRtEngine(
                 remove(KEY_MODEL_FILE)
                 remove(KEY_BUILD_FINGERPRINT)
                 remove(KEY_BACKEND)
+                remove(KEY_CONSTRAINED_DISABLED_MODEL)
             }
             closeInitializedEngine()
             _backendStatus.value = ModelBackendStatus()
@@ -284,6 +334,15 @@ class AndroidLiteRtEngine(
         }
     }
 
+    private fun isConstrainedDecodingDisabled(model: LocalModelInfo): Boolean =
+        preferences.getString(KEY_CONSTRAINED_DISABLED_MODEL, null) == model.file.name
+
+    private fun disableConstrainedDecodingForModel(model: LocalModelInfo) {
+        preferences.edit {
+            putString(KEY_CONSTRAINED_DISABLED_MODEL, model.file.name)
+        }
+    }
+
     private fun socModel(): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Build.SOC_MODEL
@@ -305,25 +364,31 @@ class AndroidLiteRtEngine(
         const val KEY_BUILD_FINGERPRINT = "build_fingerprint"
         const val KEY_BACKEND = "backend"
         const val KEY_PREFERENCE = "backend_preference"
+        const val KEY_CONSTRAINED_DISABLED_MODEL = "constrained_disabled_model"
+        val ANALYSIS_SAMPLER_CONFIG = SamplerConfig(
+            topK = 1,
+            topP = 1.0,
+            temperature = 0.0,
+            seed = 0
+        )
+        val ANALYSIS_THINKING_CONFIG = ThinkingConfig(
+            enableThinking = false,
+            thinkingTokenBudget = 0
+        )
         val CONVERSATION_CONFIG = ConversationConfig(
-            samplerConfig = SamplerConfig(
-                topK = 1,
-                topP = 1.0,
-                temperature = 0.0,
-                seed = 0
-            ),
+            samplerConfig = ANALYSIS_SAMPLER_CONFIG,
             maxOutputToken = 128,
-            thinkingConfig = ThinkingConfig(
-                enableThinking = false,
-                thinkingTokenBudget = 0
-            ),
+            thinkingConfig = ANALYSIS_THINKING_CONFIG,
             enableResponseFormat = true
         )
+        val UNCONSTRAINED_ANALYSIS_CONFIG = ConversationConfig(
+            samplerConfig = ANALYSIS_SAMPLER_CONFIG,
+            maxOutputToken = 128,
+            thinkingConfig = ANALYSIS_THINKING_CONFIG,
+            enableResponseFormat = false
+        )
         val ANALYSIS_RESPONSE_FORMAT = ResponseFormat.regex(
-            "PRIORITY: (HIGH|NORMAL|LOW)\\n" +
-                "SUMMARY: [^\\n]{1,120}\\n" +
-                "CONFIDENCE: (0(\\.[0-9]+)?|1(\\.0+)?)\\n" +
-                "REASON: [^\\n]{1,200}"
+            ConstrainedDecodingPolicy.ANALYSIS_RESPONSE_REGEX
         )
     }
 }

@@ -49,6 +49,23 @@ class ModelResponseParserTest {
         )
     }
 
+    @Test
+    fun parsesMarkdownWrappedAndFullWidthColonResponse() {
+        val result = ModelResponseParser().parse(
+            """
+                - **PRIORITY**: `NORMAL`
+                - **SUMMARY:** Local model health check completed
+                - **CONFIDENCE**：0.85
+                - **REASON**：Matches unconstrained fallback format
+            """.trimIndent()
+        )
+
+        assertEquals(Priority.NORMAL, result.priority)
+        assertEquals("Local model health check completed", result.summary)
+        assertEquals(0.85f, result.confidence)
+        assertEquals("Matches unconstrained fallback format", result.reason)
+    }
+
     @Test(expected = IllegalStateException::class)
     fun rejectsInvalidPriority() {
         ModelResponseParser().parse(
