@@ -45,24 +45,10 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
 
-    flavorDimensions += "distribution"
-    productFlavors {
-        create("dev") {
-            dimension = "distribution"
-            buildConfigField("String", "DISTRIBUTION", "\"dev\"")
-            buildConfigField("boolean", "REMOTE_AI_ENABLED", "true")
-            buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "true")
-            buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
-        }
-        create("oss") {
-            dimension = "distribution"
-            buildConfigField("String", "DISTRIBUTION", "\"oss\"")
-            buildConfigField("boolean", "REMOTE_AI_ENABLED", "false")
-            buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "false")
-            buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
-        }
+        buildConfigField("boolean", "REMOTE_AI_ENABLED", "true")
+        buildConfigField("boolean", "SMS_BROADCAST_ENABLED", "true")
+        buildConfigField("boolean", "TELEMETRY_ENABLED", "false")
     }
 
     signingConfigs {
@@ -83,8 +69,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Applies to every flavor's release variant; flavors do not override
-            // signing configs, so dev/oss releases share one identity.
             if (releaseStoreFilePath != null) {
                 signingConfig = signingConfigs.getByName("noticlawRelease")
             }

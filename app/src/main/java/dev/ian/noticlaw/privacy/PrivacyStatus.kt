@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import dev.ian.noticlaw.BuildConfig
 
 data class PrivacyStatus(
-    val distribution: String,
     val networkPermissionGranted: Boolean,
     val remoteAiEnabled: Boolean,
     val telemetryEnabled: Boolean,
@@ -19,7 +18,6 @@ data class PrivacyStatus(
                 context.packageName
             ) == PackageManager.PERMISSION_GRANTED
             return PrivacyStatus(
-                distribution = BuildConfig.DISTRIBUTION,
                 networkPermissionGranted = internetPermission,
                 remoteAiEnabled = BuildConfig.REMOTE_AI_ENABLED,
                 telemetryEnabled = BuildConfig.TELEMETRY_ENABLED,

@@ -59,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.data.local.AuditLogEntity
 import dev.ian.noticlaw.domain.analyzer.ActionDirective
@@ -141,22 +140,20 @@ fun AuditLogScreen(
                     }
                 },
                 actions = {
-                    if (BuildConfig.DISTRIBUTION == "dev") {
-                        TextButton(
-                            onClick = {
-                                exportLauncher.launch(viewModel.suggestedBundleName())
-                            },
-                            enabled = exportState !is SupportBundleExportState.Exporting,
-                            modifier = Modifier.testTag("audit_log_export_button")
-                        ) {
-                            Text(
-                                if (exportState is SupportBundleExportState.Exporting) {
-                                    stringResource(R.string.exporting_support_bundle)
-                                } else {
-                                    stringResource(R.string.export_support_bundle)
-                                }
-                            )
-                        }
+                    TextButton(
+                        onClick = {
+                            exportLauncher.launch(viewModel.suggestedBundleName())
+                        },
+                        enabled = exportState !is SupportBundleExportState.Exporting,
+                        modifier = Modifier.testTag("audit_log_export_button")
+                    ) {
+                        Text(
+                            if (exportState is SupportBundleExportState.Exporting) {
+                                stringResource(R.string.exporting_support_bundle)
+                            } else {
+                                stringResource(R.string.export_support_bundle)
+                            }
+                        )
                     }
                 },
                 scrollBehavior = scrollBehavior
@@ -367,22 +364,20 @@ private fun AuditLogItem(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (BuildConfig.DISTRIBUTION == "dev") {
+                HintText(
+                    text = listOfNotNull(
+                        log.decisionSource ?: log.pluginName,
+                        log.observationStatus,
+                        log.actionTaken,
+                        log.forwardStatus
+                    ).joinToString(" · "),
+                    color = MaterialTheme.colorScheme.outline
+                )
+                log.fallbackReason?.let {
                     HintText(
-                        text = listOfNotNull(
-                            log.decisionSource ?: log.pluginName,
-                            log.observationStatus,
-                            log.actionTaken,
-                            log.forwardStatus
-                        ).joinToString(" · "),
-                        color = MaterialTheme.colorScheme.outline
+                        text = stringResource(R.string.audit_ai_skipped, it),
+                        color = MaterialTheme.colorScheme.tertiary
                     )
-                    log.fallbackReason?.let {
-                        HintText(
-                            text = stringResource(R.string.audit_ai_skipped, it),
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
                 }
             }
         }

@@ -123,8 +123,6 @@ private enum class SettingsPage(
     }
 }
 
-private val isDevBuild = BuildConfig.DISTRIBUTION == "dev"
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -326,7 +324,7 @@ private fun SettingsHub(
         HintText(
             text = stringResource(
                 R.string.settings_version,
-                if (isDevBuild) "${BuildConfig.VERSION_NAME} (dev)" else BuildConfig.VERSION_NAME
+                BuildConfig.VERSION_NAME
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -708,28 +706,26 @@ private fun ModelPage(
                     activeModel?.let { formatBytes(it.sizeBytes) }
                         ?: stringResource(R.string.no_model_imported)
                 )
-                if (isDevBuild) {
-                    activeModel?.let {
-                        HintText(
-                            text = "SHA-256 ${it.sha256.take(16)}…",
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
+                activeModel?.let {
                     HintText(
-                        text = stringResource(
-                            R.string.model_backend_status,
-                            modelBackendStatus.activeBackend?.name
-                                ?: stringResource(R.string.model_backend_not_selected),
-                            modelBackendStatus.phase.name
-                        ),
+                        text = "SHA-256 ${it.sha256.take(16)}…",
                         color = MaterialTheme.colorScheme.outline
                     )
-                    modelBackendStatus.fallbackReason?.let { reason ->
-                        HintText(
-                            text = stringResource(R.string.model_backend_fallback, reason),
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
+                }
+                HintText(
+                    text = stringResource(
+                        R.string.model_backend_status,
+                        modelBackendStatus.activeBackend?.name
+                            ?: stringResource(R.string.model_backend_not_selected),
+                        modelBackendStatus.phase.name
+                    ),
+                    color = MaterialTheme.colorScheme.outline
+                )
+                modelBackendStatus.fallbackReason?.let { reason ->
+                    HintText(
+                        text = stringResource(R.string.model_backend_fallback, reason),
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -815,58 +811,56 @@ private fun ModelTestResult(state: ModelTestState) {
                         ),
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (isDevBuild) {
-                        HintText(
-                            stringResource(
-                                R.string.model_test_backend,
-                                result.warmRun.backendName
-                                    ?: stringResource(R.string.model_backend_not_selected)
-                            )
+                    HintText(
+                        stringResource(
+                            R.string.model_test_backend,
+                            result.warmRun.backendName
+                                ?: stringResource(R.string.model_backend_not_selected)
                         )
-                        result.coldRun.backendFallbackReason?.let { reason ->
-                            HintText(
-                                text = stringResource(R.string.model_backend_fallback, reason),
-                                color = MaterialTheme.colorScheme.tertiary
-                            )
-                        }
+                    )
+                    result.coldRun.backendFallbackReason?.let { reason ->
                         HintText(
-                            stringResource(
-                                R.string.model_test_cold_result,
-                                formatDuration(result.coldRun.durationMillis),
-                                stringResource(
-                                    if (result.coldRunWithinBudget) {
-                                        R.string.model_test_within_budget
-                                    } else {
-                                        R.string.model_test_over_budget
-                                    }
-                                )
-                            )
-                        )
-                        HintText(
-                            stringResource(
-                                R.string.model_test_warm_result,
-                                formatDuration(result.warmRun.durationMillis),
-                                stringResource(
-                                    if (result.warmRunWithinBudget) {
-                                        R.string.model_test_within_budget
-                                    } else {
-                                        R.string.model_test_over_budget
-                                    }
-                                )
-                            )
-                        )
-                        HintText(
-                            stringResource(
-                                R.string.model_test_parsed_result,
-                                result.warmRun.parsedResult.priority.name,
-                                result.warmRun.parsedResult.confidence
-                            )
-                        )
-                        HintText(
-                            text = result.warmRun.responsePreview,
-                            color = MaterialTheme.colorScheme.outline
+                            text = stringResource(R.string.model_backend_fallback, reason),
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
+                    HintText(
+                        stringResource(
+                            R.string.model_test_cold_result,
+                            formatDuration(result.coldRun.durationMillis),
+                            stringResource(
+                                if (result.coldRunWithinBudget) {
+                                    R.string.model_test_within_budget
+                                } else {
+                                    R.string.model_test_over_budget
+                                }
+                            )
+                        )
+                    )
+                    HintText(
+                        stringResource(
+                            R.string.model_test_warm_result,
+                            formatDuration(result.warmRun.durationMillis),
+                            stringResource(
+                                if (result.warmRunWithinBudget) {
+                                    R.string.model_test_within_budget
+                                } else {
+                                    R.string.model_test_over_budget
+                                }
+                            )
+                        )
+                    )
+                    HintText(
+                        stringResource(
+                            R.string.model_test_parsed_result,
+                            result.warmRun.parsedResult.priority.name,
+                            result.warmRun.parsedResult.confidence
+                        )
+                    )
+                    HintText(
+                        text = result.warmRun.responsePreview,
+                        color = MaterialTheme.colorScheme.outline
+                    )
                 }
             }
             is ModelTestState.Failure -> HintText(
@@ -1026,13 +1020,6 @@ private fun PrivacyPage(
                 ),
                 highlighted = false
             )
-            if (isDevBuild) {
-                StatusRow(
-                    label = stringResource(R.string.status_distribution),
-                    value = privacyStatus.distribution,
-                    highlighted = false
-                )
-            }
         }
         HintText(
             text = stringResource(R.string.privacy_disclaimer),

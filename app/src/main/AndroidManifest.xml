@@ -7,9 +7,17 @@
          notification listener is not suspended while the screen is off. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Only used by user-enabled conditional forwarding (Bark / Webhook / Telegram)
-         and the optional cloud model in dev builds. Nothing is sent until the user
-         turns forwarding on and acknowledges the risk. -->
+         and the optional remote AI model. Nothing is sent until the user enables it. -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Optional: SMS_RECEIVED broadcast supplements notification capture for
+         conditional forwarding (SIM slot, messages hidden from notifications).
+         Both permissions are runtime-granted by the user and inert while forwarding is off. -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <queries>
         <intent>
@@ -56,6 +64,15 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".forward.sms.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

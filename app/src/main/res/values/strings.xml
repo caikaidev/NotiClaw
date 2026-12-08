@@ -17,15 +17,14 @@
     <string name="status_network_permission">Network permission</string>
     <string name="status_telemetry">Telemetry</string>
     <string name="status_model">AI runs</string>
-    <string name="status_distribution">Distribution</string>
     <string name="status_granted">Granted</string>
     <string name="status_not_granted">Not granted</string>
     <string name="status_enabled">On</string>
     <string name="status_disabled">Off</string>
     <string name="status_none">None</string>
     <string name="status_model_local">On device</string>
-    <string name="status_model_cloud">Cloud (dev)</string>
-    <string name="remote_ai_section_title">Cloud model (dev)</string>
+    <string name="status_model_cloud">Cloud</string>
+    <string name="remote_ai_section_title">Cloud model</string>
     <string name="remote_ai_disclosure">Notification content from monitored apps will be sent to the endpoint you configure. Only use a provider you trust.</string>
     <string name="remote_ai_enable">Use cloud model</string>
     <string name="remote_ai_base_url_label">Base URL</string>

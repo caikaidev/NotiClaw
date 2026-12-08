@@ -90,17 +90,15 @@ class NotiClawApp : Application() {
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
-        if (BuildConfig.DISTRIBUTION == "dev") {
-            Timber.plant(DiagnosticFileTree(this))
-            Thread.getDefaultUncaughtExceptionHandler()?.let { existingHandler ->
-                Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                    Timber.e(
-                        throwable,
-                        "event=uncaught_exception thread=%s",
-                        thread.name
-                    )
-                    existingHandler.uncaughtException(thread, throwable)
-                }
+        Timber.plant(DiagnosticFileTree(this))
+        Thread.getDefaultUncaughtExceptionHandler()?.let { existingHandler ->
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                Timber.e(
+                    throwable,
+                    "event=uncaught_exception thread=%s",
+                    thread.name
+                )
+                existingHandler.uncaughtException(thread, throwable)
             }
         }
 
@@ -154,10 +152,9 @@ class NotiClawApp : Application() {
             remoteTransport = remoteTransport
         )
         Timber.i(
-            "event=app_started version=%s(%d) distribution=%s debug=%s sdk=%d",
+            "event=app_started version=%s(%d) debug=%s sdk=%d",
             BuildConfig.VERSION_NAME,
             BuildConfig.VERSION_CODE,
-            BuildConfig.DISTRIBUTION,
             BuildConfig.DEBUG,
             android.os.Build.VERSION.SDK_INT
         )

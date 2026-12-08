@@ -3,7 +3,7 @@
 Run before finishing changes (enforces style, layer boundaries, localization, and security invariants):
 
 ```shell
-./gradlew testOssDebugUnitTest testDevDebugUnitTest lintOssDebug
+./gradlew testDebugUnitTest lintDebug
 ```
 
 Non-automated rules:

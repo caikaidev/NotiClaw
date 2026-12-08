@@ -56,7 +56,6 @@ class RepositoryConventionsTest {
     fun kotlinSourcesUseSpacesNotTabs() {
         val sourceDirs = listOf(
             appFile("src/main/java"),
-            appFile("src/dev/java"),
             appFile("src/test/java")
         ).filter(File::exists)
 

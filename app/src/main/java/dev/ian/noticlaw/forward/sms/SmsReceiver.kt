@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
- * Dev-channel supplement to notification capture: sees SMS the system hides from
+ * Optional supplement to notification capture: sees SMS the system hides from
  * notifications and knows the SIM slot. Inert unless forwarding is enabled.
  */
 class SmsReceiver : BroadcastReceiver() {

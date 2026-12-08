@@ -6,15 +6,6 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      flavor:
-        description: "Build flavor (oss, dev, or all)"
-        required: true
-        default: "oss"
-        type: choice
-        options:
-          - oss
-          - dev
-          - all
       create_release:
         description: "Publish a GitHub Release with direct APK assets"
         required: false
@@ -46,7 +37,7 @@ jobs:
             exit 1
           fi
           if [ -z "$OP_ITEM_REF" ]; then
-            echo "::error::Missing GitHub Variable (or Secret) OP_SIGNING_ITEM_REF (e.g. op://Vault/Item)."
+            echo "::error::Missing GitHub Secret or Variable OP_SIGNING_ITEM_REF (e.g. op://Android-Release-CI/release-signing)."
             exit 1
           fi
 
@@ -103,22 +94,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build ABI-split signed release APKs
-        env:
-          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'oss' }}
-        run: |
-          TASKS=""
-          if [ "$BUILD_FLAVOR" = "oss" ] || [ "$BUILD_FLAVOR" = "all" ]; then
-            TASKS="$TASKS :app:assembleOssRelease"
-          fi
-          if [ "$BUILD_FLAVOR" = "dev" ] || [ "$BUILD_FLAVOR" = "all" ]; then
-            TASKS="$TASKS :app:assembleDevRelease"
-          fi
-          ./gradlew $TASKS -Pnoticlaw.abiSplits=true
+        run: ./gradlew :app:assembleRelease -Pnoticlaw.abiSplits=true
 
       - name: Collect renamed APK outputs
         id: package
         env:
-          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'oss' }}
           REF_NAME: ${{ github.ref_name }}
           SHORT_SHA: ${{ github.sha }}
         run: |
@@ -131,56 +111,33 @@ jobs:
           echo "version_tag=$VERSION_TAG" >> "$GITHUB_OUTPUT"
 
           copy_apk() {
-            local flavor="$1"
-            local abi="$2"
-            local out_key="$3"
-            local src="app/build/outputs/apk/${flavor}/release/app-${flavor}-${abi}-release.apk"
+            local abi="$1"
+            local out_key="$2"
+            local src="app/build/outputs/apk/release/app-${abi}-release.apk"
             if [ -f "$src" ]; then
-              local dst="dist-apks/NotiClaw-${VERSION_TAG}-${flavor}-${abi}.apk"
+              local dst="dist-apks/NotiClaw-${VERSION_TAG}-${abi}.apk"
               cp "$src" "$dst"
               echo "${out_key}=${dst}" >> "$GITHUB_OUTPUT"
               echo "Prepared $dst ($(du -h "$dst" | cut -f1))"
             fi
           }
 
-          if [ "$BUILD_FLAVOR" = "oss" ] || [ "$BUILD_FLAVOR" = "all" ]; then
-            copy_apk oss arm64-v8a oss_arm64_apk
-            copy_apk oss x86_64 oss_x86_64_apk
-          fi
-          if [ "$BUILD_FLAVOR" = "dev" ] || [ "$BUILD_FLAVOR" = "all" ]; then
-            copy_apk dev arm64-v8a dev_arm64_apk
-            copy_apk dev x86_64 dev_x86_64_apk
-          fi
+          copy_apk arm64-v8a arm64_apk
+          copy_apk x86_64 x86_64_apk
 
-      - name: Upload OSS arm64-v8a APK (direct download, no zip)
-        if: steps.package.outputs.oss_arm64_apk != ''
+      - name: Upload arm64-v8a APK (direct download, no zip)
+        if: steps.package.outputs.arm64_apk != ''
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.package.outputs.oss_arm64_apk }}
+          path: ${{ steps.package.outputs.arm64_apk }}
           archive: false
           retention-days: 30
 
-      - name: Upload OSS x86_64 APK (direct download, no zip)
-        if: steps.package.outputs.oss_x86_64_apk != ''
+      - name: Upload x86_64 APK (direct download, no zip)
+        if: steps.package.outputs.x86_64_apk != ''
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.package.outputs.oss_x86_64_apk }}
-          archive: false
-          retention-days: 30
-
-      - name: Upload Dev arm64-v8a APK (direct download, no zip)
-        if: steps.package.outputs.dev_arm64_apk != ''
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.package.outputs.dev_arm64_apk }}
-          archive: false
-          retention-days: 30
-
-      - name: Upload Dev x86_64 APK (direct download, no zip)
-        if: steps.package.outputs.dev_x86_64_apk != ''
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.package.outputs.dev_x86_64_apk }}
+          path: ${{ steps.package.outputs.x86_64_apk }}
           archive: false
           retention-days: 30
 

@@ -13,18 +13,13 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class RoutingAnalyzerTest {
     private val rules = AnalysisRules(analysisEnabled = true, semanticRules = listOf("rule"))
 
     @Test
-    fun remoteIsUsedWhenBuildAllowsAndConfigUsable() = runTest {
-        assumeTrue(
-            "Remote routing only exists in REMOTE_AI_ENABLED builds",
-            BuildConfig.REMOTE_AI_ENABLED
-        )
+    fun remoteIsUsedWhenConfigUsable() = runTest {
         val remote = StubAnalyzer(DecisionSource.REMOTE_MODEL)
         val local = StubAnalyzer(DecisionSource.LOCAL_MODEL)
         val routing = RoutingAnalyzer(
@@ -62,12 +57,8 @@ class RoutingAnalyzerTest {
     }
 
     @Test
-    fun remoteNeverActiveWhenBuildDisallowsIt() {
-        assumeTrue(
-            "This check only applies to builds without REMOTE_AI_ENABLED",
-            !BuildConfig.REMOTE_AI_ENABLED
-        )
-        assertFalse(RoutingAnalyzer.isRemoteActive(usableConfig()))
+    fun remoteInactiveWhenConfigIncomplete() {
+        assertFalse(RoutingAnalyzer.isRemoteActive(usableConfig().copy(apiKey = "")))
     }
 
     private fun usableConfig() = RemoteAiConfig(

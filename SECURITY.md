@@ -12,22 +12,24 @@ content.
 
 ## Security boundaries
 
-- All builds declare `android.permission.INTERNET` solely for user-enabled
-  conditional forwarding (Bark / Webhook / Telegram); `dev` builds also use it
-  for the optional cloud model.
-- Notification content is processed locally unless the user turns on forwarding.
+- `android.permission.INTERNET` is used solely for user-enabled conditional
+  forwarding (Bark / Webhook / Telegram) and the optional user-configured remote
+  AI model.
+- Notification content is processed locally unless the user explicitly enables
+  forwarding or a remote AI endpoint.
 - Missing or low-quality notification observations fail open.
 - Local model errors never authorize notification dismissal.
 - Data egress through the network is allowed only through `DataEgressPolicy`
-  after the user enables forwarding and acknowledges the risk disclosure; it is
-  re-checked when each queued forward runs. Browser, share-intent and
-  exported-service egress remain prohibited.
-- Forwarding credentials (Bark key, webhook URL, Telegram token) are encrypted
-  with a non-exportable Keystore key, excluded from backups, and never logged.
-  Endpoints must use HTTPS and redirects are not followed.
+  after the user enables forwarding (and acknowledges the risk disclosure) or
+  configures a remote AI endpoint; forwarding egress is re-checked when each
+  queued forward runs. Browser, share-intent, and exported-service egress remain
+  prohibited.
+- Credentials (Bark key, webhook URL, Telegram token, remote AI API key) are
+  encrypted with a non-exportable Android Keystore key, excluded from backups,
+  and never logged. Forwarding endpoints must use HTTPS and redirects are not
+  followed.
 - Forwarded text is held in WorkManager input data until the work is pruned.
-- `RECEIVE_SMS` and `READ_PHONE_STATE` are declared only in the `dev` flavor and
-  the SMS receiver does nothing while forwarding is disabled.
-
-Development builds additionally support a cloud model and SMS broadcast capture
-and must not be represented as privacy-hardened release builds.
+- `RECEIVE_SMS` and `READ_PHONE_STATE` are optional runtime permissions used
+  only when granted from Settings; `SmsReceiver` requires `BROADCAST_SMS` and
+  does nothing while forwarding is disabled.
+- No analytics, advertising, or crash-upload SDK is configured.

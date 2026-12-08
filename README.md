@@ -1,36 +1,36 @@
 # NotiClaw
 
-> An open-source, local AI notification firewall for Android.
+> An open-source, local-first AI notification firewall for Android.
 
 ![Platform](https://img.shields.io/badge/platform-Android-green)
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
-![Status](https://img.shields.io/badge/status-active%20prototype-orange)
+![Status](https://img.shields.io/badge/status-active%20open%20source-teal)
 
-NotiClaw reads the notification information exposed by Android, applies user
-rules first, and uses an imported on-device model for ambiguous cases. It keeps
-the original notification whenever content or model output is not reliable.
+NotiClaw reads the notification information exposed by Android, applies your
+rules first, and uses an imported on-device model (or an optional user-configured
+OpenAI-compatible endpoint) for ambiguous cases. It keeps the original
+notification whenever content or model output is not reliable.
 
-All variants declare `android.permission.INTERNET`, used only by the optional,
-off-by-default conditional forwarding feature (see below). The OSS variant does
-not use remote AI and no variant includes telemetry.
+NotiClaw is completely free and open-source with a single unified build — no
+feature tiers, no app limits, and no telemetry or analytics.
 
-## Current status
+## Features & Status
 
 | Area | Status | What is implemented |
 |---|---|---|
-| Notification capture | Implemented | `NotificationListenerService`, standard fields, MessagingStyle, media metadata, redaction and truncation signals |
-| Local persistence | Implemented | Raw notification records and decision audit logs in Room |
-| Rule configuration | Implemented | Monitor unlimited apps and save one semantic rule per app — completely free with no tier limits |
-| Local AI pipeline | Prototype implemented | LiteRT-LM model import, prompt generation, serialized inference, structured response parsing and timeout fallback |
-| Safety controls | Implemented | Rules run before AI, low-quality observations fail open, model failures keep the source notification, model auto-dismiss is disabled |
-| Notification actions | Partial | Keep and high-priority re-notify are wired; automatic model-driven dismissal is intentionally disabled |
-| Conditional forwarding | Implemented | Rule-based forwarding of SMS/notifications to Bark, Webhook or Telegram; off by default, WorkManager retries, per-target audit status |
-| Privacy variants | Implemented | `oss` has no remote AI; the `dev` variant adds the cloud model and SMS broadcast capture |
-| Validation | Partial | OSS and dev unit tests pass; device compatibility, benchmark coverage and end-to-end instrumentation still need work |
+| Notification capture | Implemented | `NotificationListenerService`, standard fields, `MessagingStyle`, media metadata, redaction and truncation signals |
+| Local persistence | Implemented | Raw notification records and decision audit logs stored locally in Room |
+| Rule configuration | Implemented | Monitor unlimited apps and save per-app semantic rules — completely free with no tier limits |
+| AI pipeline | Implemented | On-device LiteRT-LM model import, serialized inference, structured response parsing, timeout fallback, plus optional OpenAI-compatible remote model |
+| Safety controls | Implemented | Rules run before AI, low-quality observations fail open, model failures keep the source notification, automatic model-driven dismissal is disabled |
+| Conditional forwarding | Implemented | Off-by-default forwarding of matching notifications/SMS to Bark, Webhook or Telegram with WorkManager retries, per-target audit status, and optional `SMS_RECEIVED` capture |
+| Diagnostics & corpus | Implemented | Tap-to-expand audit log, filter chips, local support bundle export, and VocalLab corpus tools |
+| UI & design | Implemented | Material Design 3 with dynamic color, spring-based motion, collapsible top bars, and adaptive layouts |
 
-NotiClaw does not currently bundle a model. A compatible `.litertlm` model must
-be imported by the user. No model should be redistributed until its license is
-recorded in [MODEL_LICENSES.md](MODEL_LICENSES.md).
+NotiClaw does not bundle a model. Import a compatible `.litertlm` model on-device
+or configure an optional remote OpenAI-compatible endpoint in **Settings**. No
+model should be redistributed until its license is recorded in
+[MODEL_LICENSES.md](MODEL_LICENSES.md).
 
 ## How it works
 
@@ -45,7 +45,7 @@ FastRuleEngine
         |
         +---- definitive rule ----------+
         |                               |
-        +---- ambiguous -> local model -+
+        +---- ambiguous -> AI model ----+
                                         |
                                         v
                                 DecisionMerger
@@ -60,38 +60,55 @@ FastRuleEngine
 
 - JDK 17
 - Android SDK 36
-- Android device or emulator running API 24 or later
+- Android device or emulator running API 24 or later (64-bit `arm64-v8a` / `x86_64` for LiteRT-LM on-device inference)
 
-Build the privacy-hardened OSS variant:
-
-```shell
-./gradlew assembleOssDebug
-```
-
-Install it on a connected device:
+Build the debug APK:
 
 ```shell
-./gradlew installOssDebug
+./gradlew assembleDebug
 ```
 
-Run the public validation checks:
+Install on a connected device:
 
 ```shell
-./gradlew testOssDebugUnitTest
-./gradlew lintOssDebug
-./gradlew assembleOssDebug
+./gradlew installDebug
 ```
+
+Build ABI-split release APKs (`arm64-v8a` and `x86_64`, cutting phone APK size nearly in half):
+
+```shell
+./gradlew assembleRelease -Pnoticlaw.abiSplits=true
+```
+
+Run validation checks:
+
+```shell
+./gradlew testDebugUnitTest lintDebug
+```
+
+## CI & Cloud APK Packaging
+
+GitHub Actions workflows are included under `.github/workflows/`:
+
+- **`ci.yml`**: Runs `./gradlew testDebugUnitTest lintDebug` on pushes and pull requests to `main`.
+- **`build-apk.yml`**: Triggered on `v*` tag pushes or manually via **Actions → Build & Sign APK → Run workflow**.
+  - Pulls release signing credentials (`keystore_base64`, `key_alias`, `store_password`, `key_password`) from 1Password via `1password/load-secrets-action@v5`.
+  - Builds 64-bit ABI-split signed APKs (`arm64-v8a` for phones, `x86_64` for emulators/x86 devices).
+  - Uploads direct `.apk` downloads (no `.zip` wrapper) as workflow artifacts and attaches raw `.apk` files to GitHub Releases on `v*` tags.
+
+Required GitHub repository configuration (**Settings → Secrets and variables → Actions**):
+
+1. Secret `OP_SERVICE_ACCOUNT_TOKEN`: 1Password Service Account token.
+2. Secret or Variable `OP_SIGNING_ITEM_REF`: 1Password item reference prefix in the form `op://<Vault>/<Item>` containing `keystore_base64`, `key_alias`, `store_password`, and `key_password`.
 
 ## Device setup
 
 1. Install and open NotiClaw.
 2. Grant notification access when prompted.
-3. On Android 13 or later, allow notifications so HIGH decisions can be
-   surfaced by NotiClaw.
-4. Open **Settings**, import a compatible `.litertlm` model, and select the apps
-   to monitor.
+3. On Android 13 or later, allow notifications so `HIGH` decisions can be surfaced by NotiClaw.
+4. Open **Settings**, import a compatible `.litertlm` model (or optionally configure a remote model), and select the apps to monitor.
 5. Describe what deserves attention for each selected app.
-6. Review decisions and fallback reasons in **Audit Log**.
+6. Review decisions, filters, and fallback reasons in **Audit Log**.
 
 Only notification content exposed by Android can be analyzed. Hidden, empty,
 media-only, or possibly truncated content is handled conservatively.
@@ -99,7 +116,7 @@ media-only, or possibly truncated content is handled conservatively.
 ## Conditional forwarding
 
 Open **Settings > Conditional forwarding** to forward matching messages to Bark,
-a generic Webhook (JSON `POST`) or a Telegram bot. It is off by default and the
+a generic Webhook (JSON `POST`), or a Telegram bot. It is off by default and the
 first activation shows a risk disclosure.
 
 - Rule conditions (all optional, ANDed): source app package names, sender regex,
@@ -109,12 +126,12 @@ first activation shows a risk disclosure.
   Rules apply without a model, so forwarding works even when AI is unavailable.
 - Matching messages keep their original notification; they are never dismissed.
 - Capture comes from the notification list, so the messaging app must be one of
-  the monitored apps. Notifications do not expose the SIM slot, and some systems
-  hide verification-code SMS from notifications. The `dev` variant therefore also
-  listens to the `SMS_RECEIVED` broadcast (`RECEIVE_SMS`, `READ_PHONE_STATE`,
-  granted from Settings) to cover both gaps. A message seen on both paths is
-  forwarded once.
-- Bark keys, webhook URLs and Telegram tokens are stored encrypted with an
+  the monitored apps. Because notifications do not expose the SIM slot and some
+  systems hide verification-code SMS from notifications, you can optionally
+  grant `RECEIVE_SMS` and `READ_PHONE_STATE` from Settings to supplement capture
+  via the `SMS_RECEIVED` broadcast. A message seen on both paths is forwarded
+  once.
+- Bark keys, webhook URLs, and Telegram tokens are stored encrypted with an
   Android Keystore key and excluded from backups. Server and webhook URLs must
   use HTTPS.
 - Delivery uses WorkManager with a network constraint and exponential backoff
@@ -126,33 +143,31 @@ protection" (验证码安全保护) for messages, and set NotiClaw's battery usa
 
 ## Privacy and security
 
-- Forwarding is the only feature that sends content off the device (plus the
-  `dev` cloud model). Nothing is sent until you enable forwarding and accept the
-  disclosure; forwarded text is readable by the services you choose.
+- Network access (`INTERNET`) is used only when you explicitly enable
+  conditional forwarding or configure a remote AI model. Nothing is sent off the
+  device while those features remain off.
 - Notification content, rules, models, and audit records stay in app-local
-  storage unless forwarding is enabled.
+  storage unless forwarding or remote AI is enabled.
 - NotiClaw does not pass notification content to browsers, share intents, or
   exported services.
-- No analytics or crash-upload SDK is configured.
+- No analytics, advertising, or crash-upload SDK is included.
 - While a forward is pending, WorkManager keeps the message text in its local
   database until the work is pruned.
-- Development builds must not be represented as privacy-hardened releases.
 
 See [SECURITY.md](SECURITY.md) for reporting and security boundaries.
 
 ## Known limitations
 
 - No model is bundled or downloaded by the app.
-- Local model compatibility and performance depend on the device and model.
+- On-device LiteRT-LM inference requires a 64-bit device (`arm64-v8a` or `x86_64`); performance depends on device hardware and model size.
 - Automatic model-driven notification dismissal is disabled.
 - Custom `RemoteViews` extraction is best effort.
-- Instrumentation and broad real-device compatibility testing are incomplete.
 
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change. Keep real
-notification content, credentials, private product plans, pricing material, and
-non-anonymized benchmark data out of commits.
+notification content, credentials, and non-anonymized benchmark data out of
+commits.
 
 Dependency notices are tracked in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

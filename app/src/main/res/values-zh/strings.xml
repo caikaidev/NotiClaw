@@ -17,15 +17,14 @@
     <string name="status_network_permission">网络权限</string>
     <string name="status_telemetry">遥测数据</string>
     <string name="status_model">AI 运行位置</string>
-    <string name="status_distribution">分发渠道</string>
     <string name="status_granted">已授权</string>
     <string name="status_not_granted">未授权</string>
     <string name="status_enabled">已开启</string>
     <string name="status_disabled">已关闭</string>
     <string name="status_none">无</string>
     <string name="status_model_local">本机</string>
-    <string name="status_model_cloud">云端（dev）</string>
-    <string name="remote_ai_section_title">云端模型（dev）</string>
+    <string name="status_model_cloud">云端</string>
+    <string name="remote_ai_section_title">云端模型</string>
     <string name="remote_ai_disclosure">被监控应用的通知内容将发送到你配置的端点，请只使用你信任的服务商。</string>
     <string name="remote_ai_enable">使用云端模型</string>
     <string name="remote_ai_base_url_label">Base URL</string>

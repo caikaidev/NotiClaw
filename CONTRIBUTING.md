@@ -23,9 +23,9 @@ Keep real notification content and credentials out of commits and fixtures.
 Run the checks relevant to your change:
 
 ```shell
-./gradlew testOssDebugUnitTest
-./gradlew lintOssDebug
-./gradlew assembleOssDebug
+./gradlew testDebugUnitTest
+./gradlew lintDebug
+./gradlew assembleDebug
 ```
 
 Notification extraction and decision changes should include tests for missing,

@@ -41,9 +41,6 @@ class SupportBundleExporter(
     private val modelEngine: LiteRtEngine
 ) {
     suspend fun export(destination: Uri): SupportBundleSummary = withContext(Dispatchers.IO) {
-        check(BuildConfig.DISTRIBUTION == "dev") {
-            "Support bundle export is available only in the dev distribution."
-        }
         Timber.i("event=support_bundle_export_started destinationScheme=%s", destination.scheme)
 
         val snapshot = database.withTransaction {
@@ -103,7 +100,6 @@ class SupportBundleExporter(
             writer.name("applicationId").value(BuildConfig.APPLICATION_ID)
             writer.name("versionName").value(BuildConfig.VERSION_NAME)
             writer.name("versionCode").value(BuildConfig.VERSION_CODE.toLong())
-            writer.name("distribution").value(BuildConfig.DISTRIBUTION)
             writer.name("debug").value(BuildConfig.DEBUG)
             writer.endObject()
             writer.name("device").beginObject()

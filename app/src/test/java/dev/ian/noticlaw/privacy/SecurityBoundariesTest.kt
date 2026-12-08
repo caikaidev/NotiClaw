@@ -19,31 +19,18 @@ import javax.xml.parsers.DocumentBuilderFactory
 class SecurityBoundariesTest {
 
     @Test
-    fun flavorBuildConfigEnforcesPrivacyBoundaries() {
-        assertFalse("Telemetry must be disabled in all flavors", BuildConfig.TELEMETRY_ENABLED)
-        when (BuildConfig.DISTRIBUTION) {
-            "oss" -> {
-                assertFalse("Remote AI must be disabled in ${BuildConfig.DISTRIBUTION}", BuildConfig.REMOTE_AI_ENABLED)
-                assertFalse("SMS broadcast must be disabled in ${BuildConfig.DISTRIBUTION}", BuildConfig.SMS_BROADCAST_ENABLED)
-            }
-            "dev" -> {
-                assertTrue(BuildConfig.REMOTE_AI_ENABLED)
-                assertTrue(BuildConfig.SMS_BROADCAST_ENABLED)
-            }
-            else -> error("Unknown distribution flavor: ${BuildConfig.DISTRIBUTION}")
-        }
+    fun buildConfigEnforcesPrivacyBoundaries() {
+        assertFalse("Telemetry must be disabled", BuildConfig.TELEMETRY_ENABLED)
+        assertTrue(BuildConfig.REMOTE_AI_ENABLED)
+        assertTrue(BuildConfig.SMS_BROADCAST_ENABLED)
     }
 
     @Test
-    fun smsPermissionsAreIsolatedToDevManifest() {
+    fun smsReceiverRequiresBroadcastSmsPermission() {
         val mainManifest = appFile("src/main/AndroidManifest.xml").readText()
-        val devManifest = appFile("src/dev/AndroidManifest.xml").readText()
-
-        assertFalse("main manifest must not declare RECEIVE_SMS", mainManifest.contains("RECEIVE_SMS"))
-        assertFalse("main manifest must not declare READ_PHONE_STATE", mainManifest.contains("READ_PHONE_STATE"))
-        assertTrue(devManifest.contains("android.permission.RECEIVE_SMS"))
-        assertTrue(devManifest.contains("android.permission.READ_PHONE_STATE"))
-        assertTrue(devManifest.contains("android.permission.BROADCAST_SMS"))
+        assertTrue(mainManifest.contains("android.permission.RECEIVE_SMS"))
+        assertTrue(mainManifest.contains("android.permission.READ_PHONE_STATE"))
+        assertTrue(mainManifest.contains("android.permission.BROADCAST_SMS"))
     }
 
     @Test
@@ -56,8 +43,7 @@ class SecurityBoundariesTest {
         )
 
         listOf(
-            appFile("src/main/AndroidManifest.xml"),
-            appFile("src/dev/AndroidManifest.xml")
+            appFile("src/main/AndroidManifest.xml")
         ).forEach { manifestFile ->
             val doc = parseXml(manifestFile)
             val providers = doc.getElementsByTagName("provider")
@@ -183,7 +169,6 @@ class SecurityBoundariesTest {
         )
         val sourceRoots = listOf(
             File(appDir(), "src/main"),
-            File(appDir(), "src/dev"),
             File(appDir(), "src/test")
         ).filter(File::exists)
 
