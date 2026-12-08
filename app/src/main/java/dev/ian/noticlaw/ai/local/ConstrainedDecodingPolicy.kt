@@ -54,4 +54,38 @@ internal object ConstrainedDecodingPolicy {
         }
         return false
     }
+
+    fun formatDiagnostics(
+        mode: String,
+        channels: Map<String, String>,
+        chunkCount: Int,
+        tokensBefore: Int?,
+        tokensAfter: Int?,
+        templateTail: String?,
+        constrainedNote: String?
+    ): String = buildString {
+        append("mode=").append(mode)
+        append(" tokens=").append(tokensBefore ?: "?").append("->").append(tokensAfter ?: "?")
+        append(" chunks=").append(chunkCount)
+        if (channels.isEmpty()) {
+            append(" channels=none")
+        } else {
+            append(" channels={")
+            channels.entries.joinTo(this, separator = ", ") { (k, v) ->
+                "$k(len=${v.length}):\"${compactPreview(v, 120)}\""
+            }
+            append("}")
+        }
+        if (constrainedNote != null) {
+            append(" constrained=").append(constrainedNote)
+        }
+        templateTail?.let { tail ->
+            append(" tplTail=\"").append(tail).append("\"")
+        }
+    }
+
+    fun compactPreview(text: String, maxChars: Int): String =
+        text.replace("\r", "\\r")
+            .replace("\n", "\\n")
+            .take(maxChars)
 }

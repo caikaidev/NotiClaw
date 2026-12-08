@@ -78,9 +78,27 @@ class ModelHealthCheckerTest {
         assertEquals(0, engine.generateCount)
     }
 
+    @Test
+    fun includesDiagnosticsWhenHealthCheckOutputCannotBeParsed() = runTest {
+        val engine = FakeEngine(
+            responses = ArrayDeque(listOf("The model can follow the required output format")),
+            diagnostics = "mode=unconstrained_cached tokens=0->12 chunks=9 channels=none"
+        )
+
+        val failure = runCatching {
+            ModelHealthChecker(engine).run()
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        val message = failure?.message.orEmpty()
+        assertTrue(message.contains("output=\"The model can follow the required output format\""))
+        assertTrue(message.contains("[diag] mode=unconstrained_cached tokens=0->12 chunks=9 channels=none"))
+    }
+
     private class FakeEngine(
         private val ready: Boolean = true,
-        private val responses: ArrayDeque<String>
+        private val responses: ArrayDeque<String>,
+        private val diagnostics: String? = null
     ) : LiteRtEngine {
         var generateCount: Int = 0
             private set
@@ -92,6 +110,12 @@ class ModelHealthCheckerTest {
             generateCount++
             return responses.removeFirst()
         }
+
+        override suspend fun generateHealthCheck(prompt: String): HealthCheckGenerationResult =
+            HealthCheckGenerationResult(
+                output = generate(prompt),
+                diagnostics = diagnostics
+            )
     }
 
     private companion object {

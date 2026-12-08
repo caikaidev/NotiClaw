@@ -7,6 +7,11 @@ import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import dev.ian.noticlaw.domain.rules.AnalysisRules
 
+data class HealthCheckGenerationResult(
+    val output: String,
+    val diagnostics: String? = null
+)
+
 interface LiteRtEngine {
     val isReady: Boolean
     val activeBackendName: String?
@@ -15,6 +20,15 @@ interface LiteRtEngine {
         get() = null
 
     suspend fun generate(prompt: String): String
+
+    /**
+     * Runs the synthetic health-check prompt and returns both the raw output and
+     * diagnostic metadata (execution mode, token counts, streamed chunk count,
+     * channels, and rendered template tail) to pinpoint on-device model issues.
+     * Must only be called with the hardcoded health-check prompt, never real notifications.
+     */
+    suspend fun generateHealthCheck(prompt: String): HealthCheckGenerationResult =
+        HealthCheckGenerationResult(output = generate(prompt))
 
     /**
      * Runs freeform generation without the notification-classification regex constraint,

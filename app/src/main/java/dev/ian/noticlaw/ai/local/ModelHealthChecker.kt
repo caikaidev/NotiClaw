@@ -42,9 +42,9 @@ class ModelHealthChecker(
 
     private suspend fun runPass(label: String): ModelHealthCheckPass {
         val startedAt = clockNanos()
-        val response = try {
+        val generation = try {
             withTimeout(testTimeoutMillis) {
-                engine.generate(HEALTH_CHECK_PROMPT)
+                engine.generateHealthCheck(HEALTH_CHECK_PROMPT)
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -54,6 +54,7 @@ class ModelHealthChecker(
                 failure
             )
         }
+        val response = generation.output
         val durationMillis = (clockNanos() - startedAt) / NANOS_PER_MILLISECOND
         val parsedResult = try {
             responseParser.parse(response)
@@ -63,9 +64,13 @@ class ModelHealthChecker(
             val preview = response
                 .replace('\n', ' ')
                 .take(MAX_FAILURE_PREVIEW_CHARS)
+            val diagnosticSuffix = generation.diagnostics
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "\n[diag] $it" }
+                .orEmpty()
             throw IllegalStateException(
                 "$label model output could not be parsed: " +
-                    "${failure.message ?: failure.javaClass.simpleName} output=\"$preview\"",
+                    "${failure.message ?: failure.javaClass.simpleName} output=\"$preview\"$diagnosticSuffix",
                 failure
             )
         }
