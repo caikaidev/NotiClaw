@@ -13,7 +13,10 @@ data class ChatCompletionRequest(
     val model: String,
     val prompt: String,
     val maxOutputTokens: Int
-)
+) {
+    override fun toString(): String =
+        "ChatCompletionRequest(endpoint=$endpoint, model=$model, promptChars=${prompt.length}, maxOutputTokens=$maxOutputTokens)"
+}
 
 class RemoteAiException(
     val httpStatusCode: Int?,

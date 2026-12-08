@@ -116,4 +116,73 @@ class DecisionMergerTest {
         assertEquals(ActionDirective.KEEP, decision.action)
         assertEquals("model unavailable", decision.fallbackReason)
     }
+
+    @Test
+    fun unclassifiableObservationsFailOpenWithoutCallingModel() {
+        val unclassifiableStatuses = listOf(
+            ObservationStatus.EMPTY,
+            ObservationStatus.REDACTED,
+            ObservationStatus.MEDIA_ONLY,
+            ObservationStatus.STRUCTURE_ONLY
+        )
+        unclassifiableStatuses.forEach { status ->
+            val decision = DecisionMerger(allowModelAutoDismiss = true).merge(
+                notification = testNotification(status = status),
+                ruleDecision = RuleDecision.NoMatch,
+                modelResult = Result.success(
+                    AnalysisResult(
+                        priority = Priority.LOW,
+                        summary = "Low",
+                        confidence = 0.99f,
+                        reason = "Model low",
+                        source = DecisionSource.LOCAL_MODEL
+                    )
+                )
+            )
+
+            assertEquals("Status $status must fall back to DEFAULT", DecisionSource.DEFAULT, decision.source)
+            assertEquals("Status $status must KEEP", ActionDirective.KEEP, decision.action)
+            assertNotNull("Status $status must record fallbackReason", decision.fallbackReason)
+        }
+    }
+
+    @Test
+    fun nonCompleteObservationsCanNeverAutoDismiss() {
+        val nonCompleteStatuses = ObservationStatus.entries.filter { it != ObservationStatus.COMPLETE }
+        nonCompleteStatuses.forEach { status ->
+            val hardRuleDecision = DecisionMerger(allowModelAutoDismiss = true).merge(
+                notification = testNotification(status = status),
+                ruleDecision = RuleDecision.Matched(
+                    ruleId = "low",
+                    priority = Priority.LOW,
+                    reason = "Explicit low"
+                ),
+                modelResult = null
+            )
+            assertEquals(
+                "Hard rule LOW must not dismiss $status",
+                ActionDirective.KEEP,
+                hardRuleDecision.action
+            )
+
+            val modelDecision = DecisionMerger(allowModelAutoDismiss = true).merge(
+                notification = testNotification(status = status),
+                ruleDecision = RuleDecision.NoMatch,
+                modelResult = Result.success(
+                    AnalysisResult(
+                        priority = Priority.LOW,
+                        summary = "Low",
+                        confidence = 0.99f,
+                        reason = "Model low",
+                        source = DecisionSource.LOCAL_MODEL
+                    )
+                )
+            )
+            assertEquals(
+                "Model LOW must not dismiss $status",
+                ActionDirective.KEEP,
+                modelDecision.action
+            )
+        }
+    }
 }

@@ -25,7 +25,8 @@ class DataEgressPolicy(
         DataEgressTarget.LOCAL_MODEL -> true
         DataEgressTarget.BROWSER,
         DataEgressTarget.SHARE_INTENT,
-        DataEgressTarget.EXPORTED_SERVICE -> request.userInitiated
+        DataEgressTarget.EXPORTED_SERVICE ->
+            !request.containsNotificationContent && request.userInitiated
         DataEgressTarget.NETWORK -> remoteNetworkAllowed
         // A test push carries no notification content, so it may precede opt-in.
         DataEgressTarget.FORWARD -> forwardAllowed || !request.containsNotificationContent

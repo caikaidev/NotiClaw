@@ -34,6 +34,9 @@ data class RemoteAiConfig(
             }
         }
 
+    override fun toString(): String =
+        "RemoteAiConfig(enabled=$enabled, baseUrl=$baseUrl, model=$model, apiKeyConfigured=${apiKey.isNotBlank()})"
+
     private companion object {
         const val CHAT_COMPLETIONS_SUFFIX = "/chat/completions"
     }

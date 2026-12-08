@@ -82,4 +82,35 @@ class DataEgressPolicyTest {
             )
         )
     }
+
+    @Test
+    fun browserShareAndExportedServiceNeverCarryNotificationContent() {
+        val restrictedTargets = listOf(
+            DataEgressTarget.BROWSER,
+            DataEgressTarget.SHARE_INTENT,
+            DataEgressTarget.EXPORTED_SERVICE
+        )
+        restrictedTargets.forEach { target ->
+            assertFalse(
+                "$target must deny notification content even when user-initiated",
+                policy.isAllowed(
+                    DataEgressRequest(
+                        target = target,
+                        containsNotificationContent = true,
+                        userInitiated = true
+                    )
+                )
+            )
+            assertTrue(
+                "$target may open user-initiated non-notification links",
+                policy.isAllowed(
+                    DataEgressRequest(
+                        target = target,
+                        containsNotificationContent = false,
+                        userInitiated = true
+                    )
+                )
+            )
+        }
+    }
 }

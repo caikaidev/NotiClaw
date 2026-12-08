@@ -4,7 +4,10 @@ data class BarkConfig(
     val serverUrl: String = DEFAULT_SERVER_URL,
     val deviceKey: String = ""
 ) {
-    val isConfigured: Boolean get() = serverUrl.isNotBlank() && deviceKey.isNotBlank()
+    val isConfigured: Boolean get() = isHttpsUrl(serverUrl) && deviceKey.isNotBlank()
+
+    override fun toString(): String =
+        "BarkConfig(serverUrl=$serverUrl, deviceKeyConfigured=${deviceKey.isNotBlank()})"
 
     companion object {
         const val DEFAULT_SERVER_URL = "https://api.day.app"
@@ -12,7 +15,9 @@ data class BarkConfig(
 }
 
 data class WebhookConfig(val url: String = "") {
-    val isConfigured: Boolean get() = url.isNotBlank()
+    val isConfigured: Boolean get() = isHttpsUrl(url)
+
+    override fun toString(): String = "WebhookConfig(configured=$isConfigured)"
 }
 
 data class TelegramConfig(
@@ -20,6 +25,9 @@ data class TelegramConfig(
     val chatId: String = ""
 ) {
     val isConfigured: Boolean get() = botToken.isNotBlank() && chatId.isNotBlank()
+
+    override fun toString(): String =
+        "TelegramConfig(botTokenConfigured=${botToken.isNotBlank()}, chatIdConfigured=${chatId.isNotBlank()})"
 }
 
 data class ForwardConfig(

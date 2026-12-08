@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-private enum class SettingsPage(@StringRes val titleRes: Int) {
+private enum class SettingsPage(@param:StringRes val titleRes: Int) {
     APPS(R.string.monitored_apps_title),
     MODEL(R.string.settings_model_title),
     FORWARD(R.string.forward_section_title),

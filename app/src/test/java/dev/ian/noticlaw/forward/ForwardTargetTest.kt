@@ -59,4 +59,21 @@ class ForwardTargetTest {
         assertEquals(null, config.targetFor(ForwardTargetType.WEBHOOK))
         assertEquals(null, config.targetFor(ForwardTargetType.TELEGRAM))
     }
+
+    @Test
+    fun nonHttpsBarkAndWebhookConfigsAreRejected() {
+        val insecure = ForwardConfig(
+            bark = BarkConfig(serverUrl = "http://bark.example.com", deviceKey = "k"),
+            webhook = WebhookConfig(url = "http://hook.example.com/x")
+        )
+        assertEquals(null, insecure.targetFor(ForwardTargetType.BARK))
+        assertEquals(null, insecure.targetFor(ForwardTargetType.WEBHOOK))
+
+        val schemeOnly = ForwardConfig(
+            bark = BarkConfig(serverUrl = "https://", deviceKey = "k"),
+            webhook = WebhookConfig(url = "https://")
+        )
+        assertEquals(null, schemeOnly.targetFor(ForwardTargetType.BARK))
+        assertEquals(null, schemeOnly.targetFor(ForwardTargetType.WEBHOOK))
+    }
 }

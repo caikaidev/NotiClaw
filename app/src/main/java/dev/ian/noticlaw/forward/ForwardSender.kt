@@ -51,6 +51,7 @@ class OkHttpForwardSender(
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .followRedirects(false)
+            .followSslRedirects(false)
             .build()
 
         internal fun classifyStatus(code: Int): ForwardSendResult = when {
