@@ -17,6 +17,7 @@ import dev.ian.noticlaw.forward.ForwardMessage
 import dev.ian.noticlaw.forward.ForwardSendResult
 import dev.ian.noticlaw.forward.ForwardSource
 import dev.ian.noticlaw.forward.ForwardTargetType
+import dev.ian.noticlaw.plugin.PluginDescriptor
 import dev.ian.noticlaw.privacy.DataEgressPolicy
 import dev.ian.noticlaw.privacy.DataEgressRequest
 import dev.ian.noticlaw.privacy.DataEgressTarget
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,6 +76,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _forwardTestState = MutableStateFlow<ForwardTestState>(ForwardTestState.Idle)
     val forwardConfig: StateFlow<ForwardConfig> = app.forwardConfigStore.config
     val forwardTestState: StateFlow<ForwardTestState> = _forwardTestState.asStateFlow()
+    val plugins: StateFlow<List<PluginDescriptor>> = app.pluginConfigStore.config
+        .map { config -> app.pluginRegistry.descriptors(config) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = app.pluginRegistry.descriptors(app.pluginConfigStore.config.value)
+        )
     val ruleSettings: StateFlow<RuleSettingsUiState> = combine(
         app.database.rawNotificationDao().getPackageStats(),
         repository.configuration,
@@ -266,6 +275,26 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 is ForwardSendResult.Permanent -> ForwardTestState.Failure(type, result.reason)
             }
         }
+    }
+
+    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
+        app.pluginConfigStore.setPluginEnabled(pluginId, enabled)
+        Timber.i("event=plugin_toggled pluginId=%s enabled=%s", pluginId, enabled)
+    }
+
+    fun movePlugin(pluginId: String, moveUp: Boolean) {
+        val updatedPriorities = app.pluginRegistry.computeStageReorder(
+            pluginId = pluginId,
+            moveUp = moveUp,
+            config = app.pluginConfigStore.config.value
+        ) ?: return
+        app.pluginConfigStore.setPluginPriorities(updatedPriorities)
+        Timber.i("event=plugin_reordered pluginId=%s moveUp=%s", pluginId, moveUp)
+    }
+
+    fun resetPluginDefaults() {
+        app.pluginConfigStore.resetDefaults()
+        Timber.i("event=plugins_reset_defaults")
     }
 
     fun loadLaunchableApps() {

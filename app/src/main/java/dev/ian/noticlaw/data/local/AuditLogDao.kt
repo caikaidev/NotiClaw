@@ -17,6 +17,9 @@ interface AuditLogDao {
     @Query("UPDATE audit_log SET forwardStatus = :status, forwardDetail = :detail WHERE id = :id")
     suspend fun updateForward(id: Long, status: String?, detail: String?)
 
+    @Query("UPDATE audit_log SET pluginTrace = :pluginTrace WHERE id = :id")
+    suspend fun updatePluginTrace(id: Long, pluginTrace: String?)
+
     @Query("SELECT * FROM audit_log ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
     suspend fun getPage(limit: Int, offset: Int): List<AuditLogEntity>
 

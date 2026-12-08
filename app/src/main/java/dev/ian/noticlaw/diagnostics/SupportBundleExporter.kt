@@ -252,7 +252,8 @@ class SupportBundleExporter(
                 "processingStartedAtEpochMs",
                 "processingStartedAtIso",
                 "processingDurationMillis",
-                "modelDurationMillis"
+                "modelDurationMillis",
+                "pluginTrace"
             )
         )
         rows.forEach { row ->
@@ -280,7 +281,8 @@ class SupportBundleExporter(
                     row.processingStartedAt,
                     row.processingStartedAt?.let(::formatTimestamp),
                     row.processingDurationMillis,
-                    row.modelDurationMillis
+                    row.modelDurationMillis,
+                    row.pluginTrace
                 )
             )
         }

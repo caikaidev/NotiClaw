@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [AuditLogEntity::class, RawNotificationEntity::class, CorpusEntryEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class NotiClawDatabase : RoomDatabase() {
@@ -36,7 +36,8 @@ abstract class NotiClawDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build()
                     .also { INSTANCE = it }
@@ -170,6 +171,12 @@ abstract class NotiClawDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `ipaUk` TEXT")
                 db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `focusHintZh` TEXT")
                 db.execSQL("ALTER TABLE `corpus_entries` ADD COLUMN `chunksJson` TEXT")
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `audit_log` ADD COLUMN `pluginTrace` TEXT")
             }
         }
     }

@@ -29,5 +29,6 @@ data class AuditLogEntity(
     val forwardTargets: String? = null,
     val forwardStatus: String? = null,
     val forwardDetail: String? = null,
+    val pluginTrace: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )

@@ -1,28 +1,31 @@
 package dev.ian.noticlaw.service
 
 import android.os.SystemClock
-import dev.ian.noticlaw.corpus.CorpusRepository
 import dev.ian.noticlaw.data.local.AuditLogEntity
 import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.data.local.RawNotificationEntity
 import dev.ian.noticlaw.diagnostics.NormalizedNotificationJson
 import dev.ian.noticlaw.domain.action.NotificationActionExecutor
 import dev.ian.noticlaw.domain.analyzer.ActionDirective
-import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
+import dev.ian.noticlaw.domain.plugin.PluginAuditFormat
+import dev.ian.noticlaw.domain.plugin.PluginOrchestrator
+import dev.ian.noticlaw.domain.plugin.PostActionContext
 import dev.ian.noticlaw.domain.rules.RuleProvider
 import dev.ian.noticlaw.forward.ForwardAuditState
 import dev.ian.noticlaw.forward.ForwardCoordinator
 import dev.ian.noticlaw.forward.ForwardStatus
+import dev.ian.noticlaw.plugin.ForwardSinkPlugin
 import timber.log.Timber
 
 class NotificationProcessor(
     private val database: NotiClawDatabase,
     private val ruleProvider: RuleProvider,
-    private val decisionPipeline: NotificationDecisionPipeline,
+    private val pluginOrchestrator: PluginOrchestrator,
     private val actionExecutor: NotificationActionExecutor,
     private val forwardCoordinator: ForwardCoordinator? = null,
-    private val corpusRepository: CorpusRepository? = null
+    private val forwardSinkPlugin: ForwardSinkPlugin? = null,
+    private val isForwardSinkEnabled: () -> Boolean = { true }
 ) {
     suspend fun process(notification: NormalizedNotification) {
         val processingStartedAt = System.currentTimeMillis()
@@ -58,29 +61,32 @@ class NotificationProcessor(
             rawId
         )
 
-        runCatching {
-            corpusRepository?.collectFromNotification(notification, isMonitoredApp = true)
-        }.onFailure {
-            Timber.w(it, "event=corpus_collect_failed package=%s key=%s", notification.packageName, notification.key)
-        }
-
-        val decision = decisionPipeline.decide(
+        // Stages 1 & 2: Serial Enrichers -> Serial Decision Plugins (short-circuit & conflict resolution)
+        val pipelineResult = pluginOrchestrator.runDecisionPipeline(
             notification = notification,
             rules = ruleProvider.rulesFor(notification)
         )
+        val enrichedNotification = pipelineResult.enrichedNotification
+        val decision = pipelineResult.decision
         Timber.i(
-            "event=decision_completed package=%s key=%s priority=%s source=%s confidence=%.3f requestedAction=%s fallback=%s",
-            notification.packageName,
-            notification.key,
+            "event=decision_completed package=%s key=%s priority=%s source=%s plugin=%s confidence=%.3f requestedAction=%s fallback=%s",
+            enrichedNotification.packageName,
+            enrichedNotification.key,
             decision.priority,
             decision.source,
+            pipelineResult.winningPluginId,
             decision.confidence,
             decision.action,
             decision.fallbackReason ?: "none"
         )
-        val forwardPlan = runCatching { forwardCoordinator?.plan(notification, decision) }
-            .onFailure { Timber.w(it, "event=forward_plan_failed key=%s", notification.key) }
-            .getOrNull()
+
+        val forwardPlan = if (isForwardSinkEnabled()) {
+            runCatching { forwardCoordinator?.plan(enrichedNotification, decision) }
+                .onFailure { Timber.w(it, "event=forward_plan_failed key=%s", notification.key) }
+                .getOrNull()
+        } else {
+            null
+        }
         // Forwarding keeps the source notification, so it replaces a dismissal.
         val effectiveDecision = if (
             forwardPlan != null && decision.action != ActionDirective.RE_NOTIFY
@@ -90,32 +96,33 @@ class NotificationProcessor(
             decision
         }
         val actionResult = runCatching {
-            actionExecutor.execute(notification, effectiveDecision)
+            actionExecutor.execute(enrichedNotification, effectiveDecision)
         }.onFailure {
             Timber.w(
                 it,
                 "event=notification_action_failed package=%s key=%s requestedAction=%s",
-                notification.packageName,
-                notification.key,
+                enrichedNotification.packageName,
+                enrichedNotification.key,
                 decision.action
             )
         }.getOrDefault(ActionDirective.KEEP)
 
         val processingDurationMillis = SystemClock.elapsedRealtime() - processingStartedElapsed
+        val initialTrace = PluginAuditFormat.format(pipelineResult.traces)
         val auditId = database.auditLogDao().insert(
             AuditLogEntity(
-                notificationKey = notification.key,
+                notificationKey = enrichedNotification.key,
                 rawNotificationId = rawId,
-                packageName = notification.packageName,
-                title = notification.displayTitle(),
-                text = content,
-                pluginName = decision.source.name,
-                requestBody = buildObservationSummary(notification),
+                packageName = enrichedNotification.packageName,
+                title = enrichedNotification.displayTitle(),
+                text = enrichedNotification.displayContent(),
+                pluginName = pipelineResult.winningPluginId,
+                requestBody = buildObservationSummary(enrichedNotification),
                 responseBody = decision.summary,
                 verdict = decision.priority.name,
                 requestedAction = decision.action.name,
                 actionTaken = actionResult.name,
-                observationStatus = notification.observation.status.name,
+                observationStatus = enrichedNotification.observation.status.name,
                 decisionSource = decision.source.name,
                 confidence = decision.confidence,
                 reason = decision.reason,
@@ -126,38 +133,48 @@ class NotificationProcessor(
                 forwardTargets = forwardPlan?.targets?.joinToString(",") { it.name },
                 forwardStatus = forwardPlan?.let { ForwardStatus.PENDING.name },
                 forwardDetail = forwardPlan?.let { ForwardAuditState.initial(it.targets) },
-                timestamp = notification.postedAt
+                pluginTrace = initialTrace,
+                timestamp = enrichedNotification.postedAt
             )
         )
 
+        // Stage 3: Parallel Post-Action Sink Plugins (isolated timeouts + egress gating)
         if (forwardPlan != null) {
-            runCatching { forwardCoordinator?.enqueue(forwardPlan, auditId) }
-                .onFailure {
-                    Timber.w(it, "event=forward_enqueue_failed key=%s", notification.key)
-                    database.auditLogDao().updateForward(
-                        id = auditId,
-                        status = ForwardStatus.FAILED.name,
-                        detail = forwardPlan.targets.fold(null as String?) { detail, target ->
-                            ForwardAuditState.update(
-                                detail,
-                                target,
-                                ForwardStatus.FAILED,
-                                "enqueue failed"
-                            )
-                        }
-                    )
-                }
+            forwardSinkPlugin?.stagePlan(auditId, forwardPlan)
+        }
+        val sinkTraces = try {
+            pluginOrchestrator.runPostActionSinks(
+                PostActionContext(
+                    notification = enrichedNotification,
+                    decision = decision,
+                    effectiveDecision = effectiveDecision,
+                    auditId = auditId,
+                    attributes = pipelineResult.attributes
+                )
+            )
+        } finally {
+            forwardSinkPlugin?.clearStagedPlan(auditId)
+        }
+
+        if (sinkTraces.isNotEmpty()) {
+            val fullTrace = PluginAuditFormat.format(pipelineResult.traces + sinkTraces)
+            runCatching {
+                database.auditLogDao().updatePluginTrace(auditId, fullTrace)
+            }.onFailure {
+                Timber.w(it, "event=plugin_trace_update_failed auditId=%d", auditId)
+            }
         }
 
         Timber.i(
-            "event=processing_completed package=%s key=%s rawId=%d auditId=%d observation=%s decision=%s source=%s action=%s durationMs=%d",
-            notification.packageName,
-            notification.key,
+            "event=processing_completed package=%s key=%s rawId=%d auditId=%d observation=%s decision=%s source=%s plugin=%s action=%s durationMs=%d",
+            enrichedNotification.packageName,
+            enrichedNotification.key,
             rawId,
             auditId,
-            notification.observation.status,
+            enrichedNotification.observation.status,
             decision.priority,
             decision.source,
+            pipelineResult.winningPluginId,
             actionResult,
             processingDurationMillis
         )

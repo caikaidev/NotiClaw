@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -116,6 +117,7 @@ private enum class SettingsPage(
     APPS("apps", R.string.monitored_apps_title),
     MODEL("model", R.string.settings_model_title),
     FORWARD("forward", R.string.forward_section_title),
+    PLUGINS("plugins", R.string.settings_plugins_title),
     PRIVACY("privacy", R.string.settings_privacy_title);
 
     companion object {
@@ -140,6 +142,8 @@ fun SettingsScreen(
     val remoteAiConfig by viewModel.remoteAiConfig.collectAsStateWithLifecycle()
     val forwardConfig by viewModel.forwardConfig.collectAsStateWithLifecycle()
     val forwardTestState by viewModel.forwardTestState.collectAsStateWithLifecycle()
+    val plugins by viewModel.plugins.collectAsStateWithLifecycle()
+    val enabledPluginCount = remember(plugins) { plugins.count { it.enabled } }
     val remoteActive = RoutingAnalyzer.isRemoteActive(remoteAiConfig)
     val permissionProgress = remember(context) { permissionProgress(context) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -211,6 +215,11 @@ fun SettingsScreen(
                         forwardSummary = stringResource(
                             if (forwardConfig.enabled) R.string.status_enabled else R.string.status_disabled
                         ),
+                        pluginsSummary = stringResource(
+                            R.string.settings_plugins_summary,
+                            enabledPluginCount,
+                            plugins.size
+                        ),
                         privacySummary = stringResource(
                             if (forwardConfig.enabled || remoteActive) {
                                 R.string.settings_privacy_egress_on
@@ -243,6 +252,14 @@ fun SettingsScreen(
                             onTest = viewModel::testForward
                         )
                     }
+                    SettingsPage.PLUGINS -> SettingsPageColumn {
+                        PluginSettingsSection(
+                            plugins = plugins,
+                            onTogglePlugin = viewModel::setPluginEnabled,
+                            onMovePlugin = viewModel::movePlugin,
+                            onResetDefaults = viewModel::resetPluginDefaults
+                        )
+                    }
                     SettingsPage.PRIVACY -> PrivacyPage(
                         remoteActive = remoteActive,
                         forwardingEnabled = forwardConfig.enabled
@@ -270,6 +287,7 @@ private fun SettingsHub(
     monitoredSummary: String,
     modelSummary: String,
     forwardSummary: String,
+    pluginsSummary: String,
     privacySummary: String,
     permissionsSummary: String,
     onOpen: (SettingsPage) -> Unit,
@@ -310,6 +328,14 @@ private fun SettingsHub(
                 summary = forwardSummary,
                 onClick = { onOpen(SettingsPage.FORWARD) },
                 modifier = Modifier.testTag("settings_forward_row")
+            )
+            GroupDivider()
+            NavigationRow(
+                icon = Icons.Default.Settings,
+                title = stringResource(SettingsPage.PLUGINS.titleRes),
+                summary = pluginsSummary,
+                onClick = { onOpen(SettingsPage.PLUGINS) },
+                modifier = Modifier.testTag("settings_plugins_row")
             )
         }
         NavigationGroup {

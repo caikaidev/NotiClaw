@@ -1,8 +1,8 @@
 package dev.ian.noticlaw
 
 import android.app.Application
-import dev.ian.noticlaw.ai.local.InferenceScheduler
 import dev.ian.noticlaw.ai.local.AndroidLiteRtEngine
+import dev.ian.noticlaw.ai.local.InferenceScheduler
 import dev.ian.noticlaw.ai.local.LiteRtNotificationAnalyzer
 import dev.ian.noticlaw.ai.local.ModelManager
 import dev.ian.noticlaw.ai.remote.HttpChatCompletionTransport
@@ -15,13 +15,17 @@ import dev.ian.noticlaw.corpus.VocalLabCorpusExporter
 import dev.ian.noticlaw.corpus.VocalLabCorpusSynthesizer
 import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.diagnostics.DiagnosticFileTree
+import dev.ian.noticlaw.domain.action.ActionEngine
+import dev.ian.noticlaw.domain.action.NotificationCanceller
 import dev.ian.noticlaw.domain.analyzer.DecisionMerger
 import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
+import dev.ian.noticlaw.domain.plugin.AiModelDecisionPlugin
+import dev.ian.noticlaw.domain.plugin.FastRuleDecisionPlugin
+import dev.ian.noticlaw.domain.plugin.PluginOrchestrator
+import dev.ian.noticlaw.domain.plugin.TextNormalizerEnricherPlugin
 import dev.ian.noticlaw.domain.rules.FastRuleEngine
 import dev.ian.noticlaw.domain.rules.RuleProvider
 import dev.ian.noticlaw.domain.rules.RuleRepository
-import dev.ian.noticlaw.domain.action.ActionEngine
-import dev.ian.noticlaw.domain.action.NotificationCanceller
 import dev.ian.noticlaw.forward.AndroidDeviceStateSource
 import dev.ian.noticlaw.forward.DeviceActivityTracker
 import dev.ian.noticlaw.forward.DeviceStateChecker
@@ -33,6 +37,11 @@ import dev.ian.noticlaw.forward.ForwardRuleMatcher
 import dev.ian.noticlaw.forward.ForwardSender
 import dev.ian.noticlaw.forward.OkHttpForwardSender
 import dev.ian.noticlaw.forward.WorkManagerForwardScheduler
+import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
+import dev.ian.noticlaw.plugin.ForwardSinkPlugin
+import dev.ian.noticlaw.plugin.PluginConfigStore
+import dev.ian.noticlaw.plugin.PluginRegistry
+import dev.ian.noticlaw.privacy.DataEgressPolicy
 import dev.ian.noticlaw.service.NotificationProcessor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +92,14 @@ class NotiClawApp : Application() {
         private set
     lateinit var corpusSynthesizer: VocalLabCorpusSynthesizer
         private set
+    lateinit var pluginConfigStore: PluginConfigStore
+        private set
+    lateinit var pluginRegistry: PluginRegistry
+        private set
+    lateinit var pluginOrchestrator: PluginOrchestrator
+        private set
+    lateinit var forwardSinkPlugin: ForwardSinkPlugin
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -114,21 +131,25 @@ class NotiClawApp : Application() {
             remoteAnalyzer = RemoteChatAnalyzer(remoteAiConfigStore.config, remoteTransport),
             localAnalyzer = LiteRtNotificationAnalyzer(localModelEngine)
         )
-        decisionPipeline = NotificationDecisionPipeline(
-            ruleEngine = FastRuleEngine(),
-            analyzer = routingAnalyzer,
-            scheduler = InferenceScheduler(
-                queueTimeoutMillis = InferenceScheduler.QUEUE_TIMEOUT_MILLIS,
-                inferenceTimeoutMillis = InferenceScheduler.BUSINESS_TIMEOUT_MILLIS
-            ),
-            merger = DecisionMerger(),
-            onInferenceTimeout = {
-                // Only the local engine needs a reset after a stuck native call;
-                // a remote timeout has no engine state to recover.
-                if (!routingAnalyzer.isRemoteActive) {
-                    localModelEngine.markInferenceTimedOut()
-                }
+        val inferenceScheduler = InferenceScheduler(
+            queueTimeoutMillis = InferenceScheduler.QUEUE_TIMEOUT_MILLIS,
+            inferenceTimeoutMillis = InferenceScheduler.BUSINESS_TIMEOUT_MILLIS
+        )
+        val fastRuleEngine = FastRuleEngine()
+        val decisionMerger = DecisionMerger()
+        val onInferenceTimeout: () -> Unit = {
+            // Only the local engine needs a reset after a stuck native call;
+            // a remote timeout has no engine state to recover.
+            if (!routingAnalyzer.isRemoteActive) {
+                localModelEngine.markInferenceTimedOut()
             }
+        }
+        decisionPipeline = NotificationDecisionPipeline(
+            ruleEngine = fastRuleEngine,
+            analyzer = routingAnalyzer,
+            scheduler = inferenceScheduler,
+            merger = decisionMerger,
+            onInferenceTimeout = onInferenceTimeout
         )
         forwardConfigStore = ForwardConfigStore(this)
         forwardSender = OkHttpForwardSender()
@@ -151,12 +172,49 @@ class NotiClawApp : Application() {
             remoteConfig = remoteAiConfigStore.config,
             remoteTransport = remoteTransport
         )
+
+        pluginConfigStore = PluginConfigStore(this)
+        forwardSinkPlugin = ForwardSinkPlugin(
+            forwardCoordinator = forwardCoordinator,
+            database = database
+        )
+        pluginRegistry = PluginRegistry(
+            initialPlugins = listOf(
+                TextNormalizerEnricherPlugin(),
+                FastRuleDecisionPlugin(
+                    ruleEngine = fastRuleEngine,
+                    merger = decisionMerger
+                ),
+                AiModelDecisionPlugin(
+                    analyzer = routingAnalyzer,
+                    scheduler = inferenceScheduler,
+                    merger = decisionMerger,
+                    onInferenceTimeout = onInferenceTimeout
+                ),
+                forwardSinkPlugin,
+                CorpusCollectorSinkPlugin(corpusRepository = corpusRepository)
+            )
+        )
+        pluginOrchestrator = PluginOrchestrator(
+            enrichersProvider = pluginRegistry::enrichers,
+            decisionPluginsProvider = pluginRegistry::decisionPlugins,
+            sinkPluginsProvider = pluginRegistry::sinkPlugins,
+            runtimeConfigProvider = { pluginConfigStore.config.value },
+            egressPolicyProvider = {
+                DataEgressPolicy(
+                    remoteNetworkAllowed = routingAnalyzer.isRemoteActive,
+                    forwardAllowed = forwardConfigStore.config.value.egressAllowed
+                )
+            }
+        )
+
         Timber.i(
-            "event=app_started version=%s(%d) debug=%s sdk=%d",
+            "event=app_started version=%s(%d) debug=%s sdk=%d plugins=%d",
             BuildConfig.VERSION_NAME,
             BuildConfig.VERSION_CODE,
             BuildConfig.DEBUG,
-            android.os.Build.VERSION.SDK_INT
+            android.os.Build.VERSION.SDK_INT,
+            pluginRegistry.allPlugins().size
         )
     }
 
@@ -164,10 +222,16 @@ class NotiClawApp : Application() {
         NotificationProcessor(
             database = database,
             ruleProvider = ruleProvider,
-            decisionPipeline = decisionPipeline,
+            pluginOrchestrator = pluginOrchestrator,
             actionExecutor = ActionEngine(context = this, canceller = canceller),
             forwardCoordinator = forwardCoordinator,
-            corpusRepository = corpusRepository
+            forwardSinkPlugin = forwardSinkPlugin,
+            isForwardSinkEnabled = {
+                pluginRegistry.isPluginEnabled(
+                    ForwardSinkPlugin.PLUGIN_ID,
+                    pluginConfigStore.config.value
+                )
+            }
         )
 
     override fun onTrimMemory(level: Int) {

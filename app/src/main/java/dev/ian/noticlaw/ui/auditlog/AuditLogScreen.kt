@@ -379,6 +379,14 @@ private fun AuditLogItem(
                         color = MaterialTheme.colorScheme.tertiary
                     )
                 }
+                if (expanded) {
+                    log.pluginTrace?.takeIf(String::isNotBlank)?.let { trace ->
+                        HintText(
+                            text = stringResource(R.string.audit_plugin_trace, trace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
     }

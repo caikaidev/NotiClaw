@@ -343,4 +343,36 @@
     <string name="corpus_event_export_failed">Export failed: %1$s</string>
     <string name="corpus_event_purged_excluded">Removed %1$d excluded utterances</string>
     <string name="corpus_event_edit_invalid">Text is too short or duplicates an existing utterance</string>
+
+    <!-- Plugin pipeline -->
+    <string name="settings_plugins_title">Plugins</string>
+    <string name="settings_plugins_summary">%1$d of %2$d enabled</string>
+    <string name="plugins_overview_title">Staged plugin pipeline</string>
+    <string name="plugins_overview_desc">Enrichers and decision plugins run serially in priority order with fail-open safety and short-circuiting. Post-action sinks run in parallel with isolated timeouts and egress checks.</string>
+    <string name="plugins_stage_enrich_title">1. Preprocessing (Enrich)</string>
+    <string name="plugins_stage_enrich_desc">Runs serially before matching; errors fail open.</string>
+    <string name="plugins_stage_decision_title">2. Decision chain</string>
+    <string name="plugins_stage_decision_desc">Runs serially by priority; deterministic hits short-circuit downstream plugins.</string>
+    <string name="plugins_stage_post_action_title">3. Post-action sinks</string>
+    <string name="plugins_stage_post_action_desc">Runs in parallel after the decision is audited; failures are isolated.</string>
+    <string name="plugins_mode_serial">Serial</string>
+    <string name="plugins_mode_parallel">Parallel</string>
+    <string name="plugins_priority_badge">Priority #%1$d</string>
+    <string name="plugins_egress_gated">Egress-gated</string>
+    <string name="plugins_local_only">Local</string>
+    <string name="plugins_timeout_badge">%1$ds limit</string>
+    <string name="plugins_move_up_cd">Move %1$s up</string>
+    <string name="plugins_move_down_cd">Move %1$s down</string>
+    <string name="plugins_reset_defaults">Reset plugin defaults</string>
+    <string name="plugin_text_normalizer_title">Text normalizer</string>
+    <string name="plugin_text_normalizer_desc">Strips invisible zero-width marks and collapses extra whitespace before matching.</string>
+    <string name="plugin_fast_rule_title">Fast rule engine</string>
+    <string name="plugin_fast_rule_desc">Evaluates explicit deterministic rules first and short-circuits AI on match.</string>
+    <string name="plugin_ai_model_title">AI semantic analyzer</string>
+    <string name="plugin_ai_model_desc">Classifies ambiguous notifications via the serialized local or remote model.</string>
+    <string name="plugin_forward_sink_title">Conditional forwarding</string>
+    <string name="plugin_forward_sink_desc">Queues matched notifications to Bark, Webhook, or Telegram in parallel.</string>
+    <string name="plugin_corpus_sink_title">Corpus collector</string>
+    <string name="plugin_corpus_sink_desc">Collects eligible Chinese notification snippets locally for VocalLab.</string>
+    <string name="audit_plugin_trace">Plugins: %1$s</string>
 </resources>

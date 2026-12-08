@@ -342,4 +342,36 @@
     <string name="corpus_event_export_failed">导出失败：%1$s</string>
     <string name="corpus_event_purged_excluded">已清理 %1$d 条已排除语料</string>
     <string name="corpus_event_edit_invalid">内容过短或与已有语料重复</string>
+
+    <!-- 插件流水线 -->
+    <string name="settings_plugins_title">插件流水线</string>
+    <string name="settings_plugins_summary">已启用 %1$d / %2$d 个插件</string>
+    <string name="plugins_overview_title">分阶段混合执行模型</string>
+    <string name="plugins_overview_desc">预处理与决策插件按优先级串行执行，支持短路与失败保底（Fail-open）；动作后的旁路分发插件并行执行，彼此超时与异常隔离并受外发策略约束。</string>
+    <string name="plugins_stage_enrich_title">1. 预处理增强（Enrich）</string>
+    <string name="plugins_stage_enrich_desc">在规则与模型前按顺序串行处理，失败自动跳过。</string>
+    <string name="plugins_stage_decision_title">2. 决策链（Decision）</string>
+    <string name="plugins_stage_decision_desc">按优先级串行裁决；确定性规则命中后直接短路后续插件。</string>
+    <string name="plugins_stage_post_action_title">3. 后置分发（Post-Action）</string>
+    <string name="plugins_stage_post_action_desc">决策与审计完成后并行异步执行，单个插件失败互不影响。</string>
+    <string name="plugins_mode_serial">串行</string>
+    <string name="plugins_mode_parallel">并行</string>
+    <string name="plugins_priority_badge">优先级 #%1$d</string>
+    <string name="plugins_egress_gated">外发受控</string>
+    <string name="plugins_local_only">仅本地</string>
+    <string name="plugins_timeout_badge">超时 %1$d 秒</string>
+    <string name="plugins_move_up_cd">上移 %1$s</string>
+    <string name="plugins_move_down_cd">下移 %1$s</string>
+    <string name="plugins_reset_defaults">恢复默认插件配置</string>
+    <string name="plugin_text_normalizer_title">文本归一化</string>
+    <string name="plugin_text_normalizer_desc">在匹配前清理零宽不可见字符并折叠多余空白。</string>
+    <string name="plugin_fast_rule_title">快速规则引擎</string>
+    <string name="plugin_fast_rule_desc">优先执行确定性规则，命中后直接短路跳过 AI 推理。</string>
+    <string name="plugin_ai_model_title">AI 语义分析器</string>
+    <string name="plugin_ai_model_desc">通过串行调度的本地端侧模型或远端模型分析模糊通知。</string>
+    <string name="plugin_forward_sink_title">条件转发分发</string>
+    <string name="plugin_forward_sink_desc">将命中条件的通知并行投递到 Bark、Webhook 或 Telegram 队列。</string>
+    <string name="plugin_corpus_sink_title">语料采集器</string>
+    <string name="plugin_corpus_sink_desc">在本地并行采集符合条件的中文通知片段供 VocalLab 使用。</string>
+    <string name="audit_plugin_trace">插件链路：%1$s</string>
 </resources>
