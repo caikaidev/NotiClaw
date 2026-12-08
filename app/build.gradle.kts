@@ -20,11 +20,21 @@ val signingProperties = Properties().apply {
     }
 }
 val releaseStoreFilePath: String? = signingProperties.getProperty("noticlaw.release.storeFile")
+val enableAbiSplits: Boolean = providers.gradleProperty("noticlaw.abiSplits").orNull == "true"
 
 android {
     namespace = "dev.ian.noticlaw"
     compileSdk {
         version = release(36)
+    }
+
+    splits {
+        abi {
+            isEnable = enableAbiSplits
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
     }
 
     defaultConfig {

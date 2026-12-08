@@ -1,0 +1,204 @@
+name: Build & Sign APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: "Build flavor (oss, dev, or all)"
+        required: true
+        default: "oss"
+        type: choice
+        options:
+          - oss
+          - dev
+          - all
+      create_release:
+        description: "Publish a GitHub Release with direct APK assets"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    name: Build Signed Release APKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate 1Password configuration
+        env:
+          OP_TOKEN_SET: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN != '' }}
+          OP_ITEM_REF: ${{ secrets.OP_SIGNING_ITEM_REF || vars.OP_SIGNING_ITEM_REF }}
+        run: |
+          if [ "$OP_TOKEN_SET" != "true" ]; then
+            echo "::error::Missing GitHub Secret OP_SERVICE_ACCOUNT_TOKEN."
+            exit 1
+          fi
+          if [ -z "$OP_ITEM_REF" ]; then
+            echo "::error::Missing GitHub Variable (or Secret) OP_SIGNING_ITEM_REF (e.g. op://Vault/Item)."
+            exit 1
+          fi
+
+      - name: Load signing credentials from 1Password
+        uses: 1password/load-secrets-action@v5
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          KEYSTORE_BASE64: ${{ secrets.OP_SIGNING_ITEM_REF || vars.OP_SIGNING_ITEM_REF }}/keystore_base64
+          KEY_ALIAS: ${{ secrets.OP_SIGNING_ITEM_REF || vars.OP_SIGNING_ITEM_REF }}/key_alias
+          STORE_PASSWORD: ${{ secrets.OP_SIGNING_ITEM_REF || vars.OP_SIGNING_ITEM_REF }}/store_password
+          KEY_PASSWORD: ${{ secrets.OP_SIGNING_ITEM_REF || vars.OP_SIGNING_ITEM_REF }}/key_password
+
+      - name: Prepare ephemeral signing keystore
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/noticlaw-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          python3 - "$KEYSTORE_PATH" <<'PY'
+          import os, sys
+
+          keystore_path = sys.argv[1]
+
+          def escape_prop(value: str) -> str:
+              return (
+                  value.replace("\\", "\\\\")
+                  .replace("\n", "\\n")
+                  .replace("\r", "\\r")
+                  .replace("=", "\\=")
+                  .replace(":", "\\:")
+              )
+
+          entries = {
+              "noticlaw.release.storeFile": keystore_path,
+              "noticlaw.release.storePassword": os.environ["STORE_PASSWORD"],
+              "noticlaw.release.keyAlias": os.environ["KEY_ALIAS"],
+              "noticlaw.release.keyPassword": os.environ["KEY_PASSWORD"],
+          }
+          with open("local.properties", "w", encoding="utf-8") as fh:
+              for key, val in entries.items():
+                  fh.write(f"{key}={escape_prop(val)}\n")
+          PY
+          chmod 600 local.properties
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build ABI-split signed release APKs
+        env:
+          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'oss' }}
+        run: |
+          TASKS=""
+          if [ "$BUILD_FLAVOR" = "oss" ] || [ "$BUILD_FLAVOR" = "all" ]; then
+            TASKS="$TASKS :app:assembleOssRelease"
+          fi
+          if [ "$BUILD_FLAVOR" = "dev" ] || [ "$BUILD_FLAVOR" = "all" ]; then
+            TASKS="$TASKS :app:assembleDevRelease"
+          fi
+          ./gradlew $TASKS -Pnoticlaw.abiSplits=true
+
+      - name: Collect renamed APK outputs
+        id: package
+        env:
+          BUILD_FLAVOR: ${{ github.event_name == 'workflow_dispatch' && inputs.flavor || 'oss' }}
+          REF_NAME: ${{ github.ref_name }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p dist-apks
+          if [[ "$REF_NAME" == v* ]]; then
+            VERSION_TAG="$REF_NAME"
+          else
+            VERSION_TAG="build-${SHORT_SHA:0:7}"
+          fi
+          echo "version_tag=$VERSION_TAG" >> "$GITHUB_OUTPUT"
+
+          copy_apk() {
+            local flavor="$1"
+            local abi="$2"
+            local out_key="$3"
+            local src="app/build/outputs/apk/${flavor}/release/app-${flavor}-${abi}-release.apk"
+            if [ -f "$src" ]; then
+              local dst="dist-apks/NotiClaw-${VERSION_TAG}-${flavor}-${abi}.apk"
+              cp "$src" "$dst"
+              echo "${out_key}=${dst}" >> "$GITHUB_OUTPUT"
+              echo "Prepared $dst ($(du -h "$dst" | cut -f1))"
+            fi
+          }
+
+          if [ "$BUILD_FLAVOR" = "oss" ] || [ "$BUILD_FLAVOR" = "all" ]; then
+            copy_apk oss arm64-v8a oss_arm64_apk
+            copy_apk oss x86_64 oss_x86_64_apk
+          fi
+          if [ "$BUILD_FLAVOR" = "dev" ] || [ "$BUILD_FLAVOR" = "all" ]; then
+            copy_apk dev arm64-v8a dev_arm64_apk
+            copy_apk dev x86_64 dev_x86_64_apk
+          fi
+
+      - name: Upload OSS arm64-v8a APK (direct download, no zip)
+        if: steps.package.outputs.oss_arm64_apk != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.oss_arm64_apk }}
+          archive: false
+          retention-days: 30
+
+      - name: Upload OSS x86_64 APK (direct download, no zip)
+        if: steps.package.outputs.oss_x86_64_apk != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.oss_x86_64_apk }}
+          archive: false
+          retention-days: 30
+
+      - name: Upload Dev arm64-v8a APK (direct download, no zip)
+        if: steps.package.outputs.dev_arm64_apk != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.dev_arm64_apk }}
+          archive: false
+          retention-days: 30
+
+      - name: Upload Dev x86_64 APK (direct download, no zip)
+        if: steps.package.outputs.dev_x86_64_apk != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.dev_x86_64_apk }}
+          archive: false
+          retention-days: 30
+
+      - name: Publish GitHub Release with direct APK assets
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.package.outputs.version_tag }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist-apks/*.apk --clobber
+          else
+            gh release create "$TAG_NAME" dist-apks/*.apk \
+              --title "NotiClaw $TAG_NAME" \
+              --generate-notes
+          fi
+
+      - name: Clean up ephemeral signing files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/noticlaw-release.jks" local.properties
