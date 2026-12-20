@@ -26,23 +26,41 @@ class BarkTarget(
 ) : ForwardTarget {
     override val type = ForwardTargetType.BARK
 
-    override fun buildRequest(message: ForwardMessage): ForwardHttpRequest =
-        ForwardHttpRequest(
+    override fun buildRequest(message: ForwardMessage): ForwardHttpRequest {
+        val json = JSONObject()
+            .put("device_key", deviceKey)
+            .put("title", message.alertHeading())
+            .put("body", message.bodyWithNotices())
+            .put("group", if (message.charge != null) CHARGE_GROUP else DEFAULT_GROUP)
+        if (message.charge != null) {
+            // Breaks through Focus / Do Not Disturb on iOS so a charge is seen at once.
+            json.put("level", "timeSensitive")
+        }
+        return ForwardHttpRequest(
             url = serverUrl.trim().trimEnd('/') + "/push",
-            body = JSONObject()
-                .put("device_key", deviceKey)
-                .put("title", message.heading())
-                .put("body", message.body)
-                .put("group", "NotiClaw")
-                .toString()
+            body = json.toString()
         )
+    }
+
+    private companion object {
+        const val DEFAULT_GROUP = "NotiClaw"
+        const val CHARGE_GROUP = "NotiClaw-扣费"
+    }
 }
 
 class WebhookTarget(private val url: String) : ForwardTarget {
     override val type = ForwardTargetType.WEBHOOK
 
-    override fun buildRequest(message: ForwardMessage): ForwardHttpRequest =
-        ForwardHttpRequest(
+    override fun buildRequest(message: ForwardMessage): ForwardHttpRequest {
+        val charge = message.charge?.let { alert ->
+            JSONObject()
+                .put("kind", alert.kind.name)
+                .put("amount", alert.amount ?: JSONObject.NULL)
+                .put("currency", "CNY")
+                .put("merchant", alert.merchant ?: JSONObject.NULL)
+                .put("headline", alert.headline())
+        }
+        return ForwardHttpRequest(
             url = url.trim(),
             body = JSONObject()
                 .put("title", message.title ?: JSONObject.NULL)
@@ -53,8 +71,16 @@ class WebhookTarget(private val url: String) : ForwardTarget {
                 .put("timestamp", message.timestamp)
                 .put("sim_slot", message.simSlot ?: JSONObject.NULL)
                 .put("source", message.source.name)
+                .put("priority", if (message.charge != null) "high" else "normal")
+                .put("charge", charge ?: JSONObject.NULL)
+                .put("verification_code", message.isVerificationCode)
+                .put(
+                    "safety_notice",
+                    if (message.isVerificationCode) VERIFICATION_CODE_SAFETY_NOTICE else JSONObject.NULL
+                )
                 .toString()
         )
+    }
 }
 
 class TelegramTarget(
@@ -68,7 +94,7 @@ class TelegramTarget(
             url = "https://api.telegram.org/bot${botToken.trim()}/sendMessage",
             body = JSONObject()
                 .put("chat_id", chatId.trim())
-                .put("text", message.heading() + "\n" + message.body)
+                .put("text", message.alertHeading() + "\n" + message.bodyWithNotices())
                 .toString()
         )
 }

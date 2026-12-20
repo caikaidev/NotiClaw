@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import dev.ian.noticlaw.ai.remote.ApiKeyProtector
 import dev.ian.noticlaw.ai.remote.KeystoreApiKeyProtector
 import dev.ian.noticlaw.domain.analyzer.Priority
+import dev.ian.noticlaw.domain.message.ChargeRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +47,12 @@ class ForwardConfigStore(
             putString(KEY_WEBHOOK_URL, webhookUrl)
             putString(KEY_TELEGRAM_TOKEN, telegramToken)
             putString(KEY_TELEGRAM_CHAT, config.telegram.chatId.trim())
+            putBoolean(KEY_CHARGE_ENABLED, config.charge.enabled)
+            putBoolean(KEY_CHARGE_HIGH_PRIORITY, config.charge.forwardHighPriority)
+            putBoolean(KEY_CHARGE_LOCAL_ALERT, config.charge.localAlert)
+            putString(KEY_CHARGE_KEYWORDS, config.charge.keywords.joinToString(LIST_SEPARATOR))
+            putString(KEY_CHARGE_EXCLUDES, config.charge.excludeKeywords.joinToString(LIST_SEPARATOR))
+            putString(KEY_CHARGE_MERCHANTS, config.charge.merchants.joinToString(LIST_SEPARATOR))
         }
         _config.value = load()
         return true
@@ -82,8 +89,22 @@ class ForwardConfigStore(
         telegram = TelegramConfig(
             botToken = decrypt(KEY_TELEGRAM_TOKEN),
             chatId = preferences.getString(KEY_TELEGRAM_CHAT, "").orEmpty()
+        ),
+        charge = ChargeRules(
+            enabled = preferences.getBoolean(KEY_CHARGE_ENABLED, true),
+            forwardHighPriority = preferences.getBoolean(KEY_CHARGE_HIGH_PRIORITY, true),
+            localAlert = preferences.getBoolean(KEY_CHARGE_LOCAL_ALERT, true),
+            keywords = loadList(KEY_CHARGE_KEYWORDS, ChargeRules.DEFAULT_KEYWORDS),
+            excludeKeywords = loadList(KEY_CHARGE_EXCLUDES, ChargeRules.DEFAULT_EXCLUDE_KEYWORDS),
+            merchants = loadList(KEY_CHARGE_MERCHANTS, ChargeRules.DEFAULT_MERCHANTS)
         )
     )
+
+    /** A missing key means "never edited", so defaults apply; an empty string is a cleared list. */
+    private fun loadList(key: String, defaults: List<String>): List<String> {
+        val raw = preferences.getString(key, null) ?: return defaults
+        return raw.split(LIST_SEPARATOR).map(String::trim).filter(String::isNotEmpty)
+    }
 
     /** Blank input is stored as an empty marker so clearing a secret works. */
     private fun encrypt(plain: String): String? {
@@ -124,5 +145,12 @@ class ForwardConfigStore(
         const val KEY_WEBHOOK_URL = "webhook_url_encrypted"
         const val KEY_TELEGRAM_TOKEN = "telegram_token_encrypted"
         const val KEY_TELEGRAM_CHAT = "telegram_chat_id"
+        const val KEY_CHARGE_ENABLED = "charge_enabled"
+        const val KEY_CHARGE_HIGH_PRIORITY = "charge_high_priority"
+        const val KEY_CHARGE_LOCAL_ALERT = "charge_local_alert"
+        const val KEY_CHARGE_KEYWORDS = "charge_keywords"
+        const val KEY_CHARGE_EXCLUDES = "charge_exclude_keywords"
+        const val KEY_CHARGE_MERCHANTS = "charge_merchants"
+        const val LIST_SEPARATOR = "\n"
     }
 }

@@ -1,5 +1,7 @@
 package dev.ian.noticlaw.forward
 
+import dev.ian.noticlaw.domain.message.ChargeAlert
+import dev.ian.noticlaw.domain.message.ChargeKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,6 +39,40 @@ class ForwardTargetTest {
         val json = JSONObject(request.body)
         assertEquals("-42", json.getString("chat_id"))
         assertEquals("10086 (SIM 2)\nYour code is 123456", json.getString("text"))
+    }
+
+    private val chargeMessage = forwardMessage(body = "【美团】骑行卡自动续费，扣款9.90元", sender = "106900000000")
+        .copy(charge = ChargeAlert(ChargeKind.AUTO_RENEWAL, "9.90", "美团单车", "自动续费"))
+
+    @Test
+    fun barkChargeLeadsWithAmountAndBreaksThroughFocus() {
+        val json = JSONObject(BarkTarget("https://b", "K").buildRequest(chargeMessage).body)
+        assertEquals("【自动续费 ¥9.90 · 美团单车】106900000000", json.getString("title"))
+        assertEquals("timeSensitive", json.getString("level"))
+        assertEquals("NotiClaw-扣费", json.getString("group"))
+    }
+
+    @Test
+    fun webhookCarriesStructuredCharge() {
+        val json = JSONObject(WebhookTarget("https://h").buildRequest(chargeMessage).body)
+        assertEquals("high", json.getString("priority"))
+        val charge = json.getJSONObject("charge")
+        assertEquals("AUTO_RENEWAL", charge.getString("kind"))
+        assertEquals("9.90", charge.getString("amount"))
+        assertEquals("美团单车", charge.getString("merchant"))
+        assertTrue(JSONObject(WebhookTarget("https://h").buildRequest(message).body).isNull("charge"))
+    }
+
+    @Test
+    fun verificationCodeGetsSafetyNoticeWithoutAlteringCode() {
+        val code = forwardMessage(body = "【示例】您的验证码是 482913，5分钟内有效")
+        val telegram = JSONObject(TelegramTarget("1:a", "2").buildRequest(code).body).getString("text")
+        assertTrue(telegram.contains("482913"))
+        assertTrue(telegram.endsWith(VERIFICATION_CODE_SAFETY_NOTICE))
+        val webhook = JSONObject(WebhookTarget("https://h").buildRequest(code).body)
+        assertTrue(webhook.getBoolean("verification_code"))
+        assertEquals("【示例】您的验证码是 482913，5分钟内有效", webhook.getString("body"))
+        assertEquals(VERIFICATION_CODE_SAFETY_NOTICE, webhook.getString("safety_notice"))
     }
 
     @Test

@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -84,6 +85,8 @@ import dev.ian.noticlaw.ui.components.HintText
 import dev.ian.noticlaw.ui.components.NavigationGroup
 import dev.ian.noticlaw.ui.components.NavigationRow
 import dev.ian.noticlaw.ui.components.SectionCard
+import dev.ian.noticlaw.ui.status.StatusReport
+import dev.ian.noticlaw.ui.status.StatusViewModel
 import dev.ian.noticlaw.ui.theme.NotiClawMotion
 import dev.ian.noticlaw.ui.utils.PermissionUtils
 
@@ -94,8 +97,15 @@ fun HomeScreen(
     onNavigateToMonitoredApps: () -> Unit,
     onNavigateToAuditLog: () -> Unit,
     onNavigateToCorpus: () -> Unit,
-    viewModel: HomeViewModel = viewModel()
+    onNavigateToStatus: () -> Unit = {},
+    onNavigateToMessageSamples: () -> Unit = {},
+    viewModel: HomeViewModel = viewModel(),
+    statusViewModel: StatusViewModel = viewModel()
 ) {
+    val statusState by statusViewModel.state.collectAsStateWithLifecycle()
+    val statusIssues = StatusReport.issueCount(statusState.entries)
+    val messageSampleCount by viewModel.messageSampleCount.collectAsStateWithLifecycle(initialValue = 0)
+    val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
     val totalCount by viewModel.totalCount.collectAsStateWithLifecycle(initialValue = 0)
     val noiseCount by viewModel.noiseCount.collectAsStateWithLifecycle(initialValue = 0)
     val corpusCount by viewModel.corpusCount.collectAsStateWithLifecycle(initialValue = 0)
@@ -119,6 +129,7 @@ fun HomeScreen(
         lifecycleOwner.lifecycle.currentStateFlow.collect { state ->
             if (state == Lifecycle.State.RESUMED) {
                 refreshPermissions()
+                statusViewModel.refresh()
             }
         }
     }
@@ -217,28 +228,54 @@ fun HomeScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    StatTile(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_stat_processed"),
-                        label = stringResource(R.string.stat_processed),
-                        value = totalCount,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        onClick = onNavigateToAuditLog
-                    )
-                    StatTile(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_stat_filtered"),
-                        label = stringResource(R.string.stat_noise_filtered),
-                        value = noiseCount,
-                        accentColor = MaterialTheme.colorScheme.tertiary,
-                        onClick = onNavigateToAuditLog
-                    )
+                StatusShortcut(issues = statusIssues, onClick = onNavigateToStatus)
+
+                // With very large system fonts two tiles side by side truncate their numbers.
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_stat_processed"),
+                            label = stringResource(R.string.stat_processed),
+                            value = totalCount,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            onClick = onNavigateToAuditLog
+                        )
+                        StatTile(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_stat_filtered"),
+                            label = stringResource(R.string.stat_noise_filtered),
+                            value = noiseCount,
+                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            onClick = onNavigateToAuditLog
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        StatTile(
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_stat_processed"),
+                            label = stringResource(R.string.stat_processed),
+                            value = totalCount,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            onClick = onNavigateToAuditLog
+                        )
+                        StatTile(
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_stat_filtered"),
+                            label = stringResource(R.string.stat_noise_filtered),
+                            value = noiseCount,
+                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            onClick = onNavigateToAuditLog
+                        )
+                    }
                 }
 
                 NavigationGroup {
@@ -274,6 +311,15 @@ fun HomeScreen(
                         iconContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         onClick = onNavigateToCorpus,
                         modifier = Modifier.testTag("home_corpus_row")
+                    )
+                    GroupDivider()
+                    NavigationRow(
+                        icon = ImageVector.vectorResource(R.drawable.ic_corpus_export),
+                        title = stringResource(R.string.message_samples_title),
+                        summary = pluralStringResource(R.plurals.message_samples_home_summary, messageSampleCount, messageSampleCount),
+                        badge = if (messageSampleCount > 0) "$messageSampleCount" else null,
+                        onClick = onNavigateToMessageSamples,
+                        modifier = Modifier.testTag("home_message_samples_row")
                     )
                 }
             }
@@ -433,6 +479,60 @@ private fun StatusCard(
         }
     }
 }
+
+@Composable
+private fun StatusShortcut(issues: Int, onClick: () -> Unit) {
+    val container = if (issues > 0) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val content = if (issues > 0) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.extraLarge)
+            .clickable(onClick = onClick)
+            .testTag("home_status_shortcut"),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = container,
+        contentColor = content
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Icon(
+                imageVector = if (issues > 0) Icons.Default.Warning else Icons.Default.CheckCircle,
+                contentDescription = null
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.status_title),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = if (issues > 0) {
+                        pluralStringResource(R.plurals.status_summary_issues, issues, issues)
+                    } else {
+                        stringResource(R.string.status_summary_ok)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = content.copy(alpha = 0.85f)
+                )
+            }
+        }
+    }
+}
+
+private const val LARGE_FONT_SCALE = 1.3f
 
 @Composable
 private fun StatTile(

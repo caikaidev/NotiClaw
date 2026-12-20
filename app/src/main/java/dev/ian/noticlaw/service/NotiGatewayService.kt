@@ -39,15 +39,20 @@ class NotiGatewayService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        ListenerHealth.onConnected()
         Timber.i("event=listener_connected")
     }
 
     override fun onListenerDisconnected() {
         Timber.w("event=listener_disconnected")
+        ListenerHealth.onDisconnected()
         super.onListenerDisconnected()
+        // OEM battery managers sometimes drop the binding while the permission stays granted.
+        ListenerHealth.requestRebind(this)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        ListenerHealth.onEvent()
         if (sbn.packageName == packageName) {
             Timber.d("event=notification_skipped reason=self package=%s key=%s", sbn.packageName, sbn.key)
             return

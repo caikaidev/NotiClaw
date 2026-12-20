@@ -8,8 +8,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [AuditLogEntity::class, RawNotificationEntity::class, CorpusEntryEntity::class],
-    version = 9,
+    entities = [
+        AuditLogEntity::class,
+        RawNotificationEntity::class,
+        CorpusEntryEntity::class,
+        ForwardQueueEntity::class,
+        MessageSampleEntity::class
+    ],
+    version = 10,
     exportSchema = false
 )
 abstract class NotiClawDatabase : RoomDatabase() {
@@ -17,6 +23,8 @@ abstract class NotiClawDatabase : RoomDatabase() {
     abstract fun auditLogDao(): AuditLogDao
     abstract fun rawNotificationDao(): RawNotificationDao
     abstract fun corpusDao(): CorpusDao
+    abstract fun forwardQueueDao(): ForwardQueueDao
+    abstract fun messageSampleDao(): MessageSampleDao
 
     companion object {
         @Volatile
@@ -37,7 +45,8 @@ abstract class NotiClawDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                     .also { INSTANCE = it }
@@ -177,6 +186,74 @@ abstract class NotiClawDatabase : RoomDatabase() {
         private val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `audit_log` ADD COLUMN `pluginTrace` TEXT")
+            }
+        }
+
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `forward_queue` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `auditId` INTEGER NOT NULL,
+                        `target` TEXT NOT NULL,
+                        `contentHash` TEXT NOT NULL,
+                        `notificationKey` TEXT,
+                        `highPriority` INTEGER NOT NULL,
+                        `state` TEXT NOT NULL,
+                        `attempts` INTEGER NOT NULL,
+                        `rounds` INTEGER NOT NULL,
+                        `nextAttemptAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `lastError` TEXT,
+                        `title` TEXT,
+                        `body` TEXT NOT NULL,
+                        `sender` TEXT,
+                        `packageName` TEXT NOT NULL,
+                        `appName` TEXT,
+                        `messageTimestamp` INTEGER NOT NULL,
+                        `simSlot` INTEGER,
+                        `source` TEXT NOT NULL,
+                        `chargeKind` TEXT,
+                        `chargeAmount` TEXT,
+                        `chargeMerchant` TEXT,
+                        `chargeKeyword` TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_forward_queue_contentHash_target` " +
+                        "ON `forward_queue` (`contentHash`, `target`)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_forward_queue_state` ON `forward_queue` (`state`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `message_samples` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `fingerprint` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `appName` TEXT,
+                        `sender` TEXT,
+                        `title` TEXT,
+                        `body` TEXT NOT NULL,
+                        `labels` TEXT NOT NULL,
+                        `chargeAmount` TEXT,
+                        `chargeMerchant` TEXT,
+                        `simSlot` INTEGER,
+                        `postedAt` INTEGER NOT NULL,
+                        `collectedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_message_samples_fingerprint` " +
+                        "ON `message_samples` (`fingerprint`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_samples_postedAt` ON `message_samples` (`postedAt`)"
+                )
             }
         }
     }

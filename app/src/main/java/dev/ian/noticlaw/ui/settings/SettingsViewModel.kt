@@ -233,6 +233,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (saved && previous.enabled != config.enabled) {
             Timber.i("event=forwarding_toggled enabled=%s", config.enabled)
         }
+        if (saved && config.egressAllowed) {
+            app.forwardScheduler.ensureRecoveryScheduled()
+        }
         return saved
     }
 

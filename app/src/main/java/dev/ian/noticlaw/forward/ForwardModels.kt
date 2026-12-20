@@ -1,6 +1,8 @@
 package dev.ian.noticlaw.forward
 
 import dev.ian.noticlaw.domain.analyzer.Priority
+import dev.ian.noticlaw.domain.message.ChargeAlert
+import dev.ian.noticlaw.domain.message.MessagePatterns
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import java.security.MessageDigest
 
@@ -18,21 +20,8 @@ enum class ForwardSource {
 
 /** Built-in content categories, selectable without writing a regex. */
 enum class ForwardPreset(val pattern: Regex) {
-    VERIFICATION_CODE(
-        Regex(
-            "验证码|校验码|动态码|动态密码|确认码|安全码|verification code|security code|" +
-                "one-time|\\botp\\b|passcode|login code",
-            RegexOption.IGNORE_CASE
-        )
-    ),
-    URGENT_NOTICE(
-        Regex(
-            "过期|到期|失效|欠费|停机|冻结|逾期|异常登录|异地登录|账户安全|被盗|扣款失败|风险|" +
-                "expire|expiring|expired|overdue|suspended|frozen|unusual (sign-in|login)|" +
-                "security alert|payment (failed|due)",
-            RegexOption.IGNORE_CASE
-        )
-    )
+    VERIFICATION_CODE(MessagePatterns.VERIFICATION_CODE),
+    URGENT_NOTICE(MessagePatterns.URGENT_NOTICE)
 }
 
 /**
@@ -82,8 +71,13 @@ data class ForwardMessage(
     val timestamp: Long,
     val simSlot: Int? = null,
     val source: ForwardSource = ForwardSource.NOTIFICATION,
-    val notificationKey: String? = null
+    val notificationKey: String? = null,
+    /** Set when the text is a charge / renewal / auto-debit notice. */
+    val charge: ChargeAlert? = null
 ) {
+    val isVerificationCode: Boolean
+        get() = MessagePatterns.isVerificationCode(body)
+
     /**
      * Hash of the message text only, so the notification and SMS-broadcast paths
      * of the same message collapse to one signature.
@@ -133,10 +127,26 @@ internal fun ForwardMessage.heading(): String {
     return simSlot?.let { "$from (SIM ${it + 1})" } ?: from
 }
 
+/** Heading with the charge amount and merchant up front so they show in a banner. */
+internal fun ForwardMessage.alertHeading(): String {
+    val alert = charge ?: return heading()
+    return "【${alert.headline()}】${heading()}"
+}
+
+/** Appended to forwarded verification codes; the code itself is never altered. */
+const val VERIFICATION_CODE_SAFETY_NOTICE =
+    "安全提示：验证码仅限本人使用，切勿告知他人；如非本人操作请忽略并检查账户安全。"
+
+/** Body text with the safety notice added for verification codes. */
+internal fun ForwardMessage.bodyWithNotices(): String =
+    if (isVerificationCode) "$body\n\n$VERIFICATION_CODE_SAFETY_NOTICE" else body
+
 data class ForwardPlan(
     val message: ForwardMessage,
     val targets: List<ForwardTargetType>,
-    val delayMillis: Long = 0L
+    val delayMillis: Long = 0L,
+    /** Charge notices skip the confirm delay and run as expedited work. */
+    val highPriority: Boolean = false
 )
 
 internal fun ForwardRule.matchesPriority(priority: Priority): Boolean =

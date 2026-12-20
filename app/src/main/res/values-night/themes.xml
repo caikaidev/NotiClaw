@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark window background so a cold start in dark mode does not flash white
+         before Compose draws. -->
+    <style name="Theme.NotiClaw" parent="android:Theme.Material.NoActionBar" />
+</resources>

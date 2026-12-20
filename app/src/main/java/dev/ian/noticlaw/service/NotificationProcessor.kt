@@ -12,6 +12,7 @@ import dev.ian.noticlaw.domain.plugin.PluginAuditFormat
 import dev.ian.noticlaw.domain.plugin.PluginOrchestrator
 import dev.ian.noticlaw.domain.plugin.PostActionContext
 import dev.ian.noticlaw.domain.rules.RuleProvider
+import dev.ian.noticlaw.forward.ChargeAlertNotifier
 import dev.ian.noticlaw.forward.ForwardAuditState
 import dev.ian.noticlaw.forward.ForwardCoordinator
 import dev.ian.noticlaw.forward.ForwardStatus
@@ -25,7 +26,8 @@ class NotificationProcessor(
     private val actionExecutor: NotificationActionExecutor,
     private val forwardCoordinator: ForwardCoordinator? = null,
     private val forwardSinkPlugin: ForwardSinkPlugin? = null,
-    private val isForwardSinkEnabled: () -> Boolean = { true }
+    private val isForwardSinkEnabled: () -> Boolean = { true },
+    private val chargeAlertNotifier: ChargeAlertNotifier? = null
 ) {
     suspend fun process(notification: NormalizedNotification) {
         val processingStartedAt = System.currentTimeMillis()
@@ -86,6 +88,16 @@ class NotificationProcessor(
                 .getOrNull()
         } else {
             null
+        }
+        // Local only, and independent of forwarding, so a debit is seen even with forwarding off.
+        chargeAlertNotifier?.let { notifier ->
+            runCatching { notifier.maybeNotify(enrichedNotification) }
+                .onSuccess { alert ->
+                    if (alert != null) {
+                        Timber.i("event=charge_alert_posted key=%s kind=%s", notification.key, alert.kind)
+                    }
+                }
+                .onFailure { Timber.w(it, "event=charge_alert_failed key=%s", notification.key) }
         }
         // Forwarding keeps the source notification, so it replaces a dismissal.
         val effectiveDecision = if (

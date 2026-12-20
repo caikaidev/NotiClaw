@@ -130,7 +130,9 @@ object SystemSettings {
             )
             "vivo", "iqoo" -> listOf(
                 "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
-                "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
+                "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.PurviewTabActivity",
+                "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
+                "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
             )
             "samsung" -> listOf(
                 "com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.BatteryActivity"
@@ -142,6 +144,46 @@ object SystemSettings {
         }
         return components.map { (pkg, cls) -> Intent().setComponent(ComponentName(pkg, cls)) }
     }
+
+    /** OriginOS / Funtouch: per-app permission page, then the autostart list. */
+    fun oemAutostart(context: Context): List<Intent> = buildList {
+        if (isVivoFamily()) {
+            add(
+                Intent("permission.intent.action.softPermissionDetail")
+                    .putExtra("packagename", context.packageName)
+            )
+        }
+        addAll(backgroundStart())
+        addAll(appDetails(context))
+    }
+
+    /**
+     * OriginOS "后台高耗电" (allow high background power use). The component names are
+     * not public API and differ between OS versions, so each is tried in turn before
+     * falling back to the standard battery screens.
+     */
+    @SuppressLint("BatteryLife")
+    fun oemBackgroundPower(context: Context): List<Intent> = buildList {
+        if (isVivoFamily()) {
+            listOf(
+                "com.vivo.abe" to "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity",
+                "com.iqoo.powersaving" to "com.iqoo.powersaving.PowerSavingManagerActivity",
+                "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.SoftwareManagerActivity"
+            ).forEach { (pkg, cls) -> add(Intent().setComponent(ComponentName(pkg, cls))) }
+        }
+        addAll(batteryOptimization(context))
+        addAll(appDetails(context))
+    }
+
+    /** Opens the system messaging app, where the verification-code protection switch lives. */
+    fun messagingApp(context: Context): List<Intent> = buildList {
+        listOf("com.android.mms", "com.vivo.message", "com.google.android.apps.messaging").forEach { pkg ->
+            context.packageManager.getLaunchIntentForPackage(pkg)?.let(::add)
+        }
+        add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING))
+    }
+
+    fun isVivoFamily(): Boolean = manufacturer() in setOf("vivo", "iqoo")
 
     private fun lockScreen(context: Context): List<Intent> = buildList {
         if (manufacturer() in setOf("xiaomi", "redmi", "poco")) {

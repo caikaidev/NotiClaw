@@ -11,6 +11,7 @@ import dev.ian.noticlaw.ai.remote.RemoteChatAnalyzer
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.corpus.CorpusConfigStore
 import dev.ian.noticlaw.corpus.CorpusRepository
+import dev.ian.noticlaw.corpus.MessageSampleRepository
 import dev.ian.noticlaw.corpus.VocalLabCorpusExporter
 import dev.ian.noticlaw.corpus.VocalLabCorpusSynthesizer
 import dev.ian.noticlaw.data.local.NotiClawDatabase
@@ -27,25 +28,32 @@ import dev.ian.noticlaw.domain.rules.FastRuleEngine
 import dev.ian.noticlaw.domain.rules.RuleProvider
 import dev.ian.noticlaw.domain.rules.RuleRepository
 import dev.ian.noticlaw.forward.AndroidDeviceStateSource
+import dev.ian.noticlaw.forward.ChargeAlertNotifier
 import dev.ian.noticlaw.forward.DeviceActivityTracker
 import dev.ian.noticlaw.forward.DeviceStateChecker
 import dev.ian.noticlaw.forward.ForwardAuditRecorder
 import dev.ian.noticlaw.forward.ForwardConfigStore
 import dev.ian.noticlaw.forward.ForwardCoordinator
 import dev.ian.noticlaw.forward.ForwardDeduplicator
+import dev.ian.noticlaw.forward.ForwardQueueCounts
+import dev.ian.noticlaw.forward.ForwardRetryQueue
 import dev.ian.noticlaw.forward.ForwardRuleMatcher
 import dev.ian.noticlaw.forward.ForwardSender
 import dev.ian.noticlaw.forward.OkHttpForwardSender
+import dev.ian.noticlaw.forward.RoomForwardQueueStore
 import dev.ian.noticlaw.forward.WorkManagerForwardScheduler
 import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
 import dev.ian.noticlaw.plugin.ForwardSinkPlugin
 import dev.ian.noticlaw.plugin.PluginConfigStore
 import dev.ian.noticlaw.plugin.PluginRegistry
 import dev.ian.noticlaw.privacy.DataEgressPolicy
+import dev.ian.noticlaw.service.KeepAliveService
 import dev.ian.noticlaw.service.NotificationProcessor
+import dev.ian.noticlaw.service.ReliabilityConfigStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -99,6 +107,18 @@ class NotiClawApp : Application() {
     lateinit var pluginOrchestrator: PluginOrchestrator
         private set
     lateinit var forwardSinkPlugin: ForwardSinkPlugin
+        private set
+    lateinit var forwardQueue: ForwardRetryQueue
+        private set
+    lateinit var forwardQueueCounts: Flow<ForwardQueueCounts>
+        private set
+    lateinit var forwardScheduler: WorkManagerForwardScheduler
+        private set
+    lateinit var chargeAlertNotifier: ChargeAlertNotifier
+        private set
+    lateinit var messageSampleRepository: MessageSampleRepository
+        private set
+    lateinit var reliabilityConfigStore: ReliabilityConfigStore
         private set
 
     override fun onCreate() {
@@ -158,13 +178,25 @@ class NotiClawApp : Application() {
         deviceStateChecker = DeviceStateChecker(
             AndroidDeviceStateSource(this, deviceActivityTracker)
         )
+        val forwardQueueStore = RoomForwardQueueStore(database.forwardQueueDao())
+        forwardQueue = ForwardRetryQueue(forwardQueueStore)
+        forwardQueueCounts = forwardQueueStore.observeCounts()
+        forwardScheduler = WorkManagerForwardScheduler(this, forwardQueue)
         forwardCoordinator = ForwardCoordinator(
             configProvider = { forwardConfigStore.config.value },
             matcher = ForwardRuleMatcher(deviceStateChecker),
             deduplicator = ForwardDeduplicator(),
-            scheduler = WorkManagerForwardScheduler(this)
+            scheduler = forwardScheduler
         )
+        chargeAlertNotifier = ChargeAlertNotifier(this, { forwardConfigStore.config.value.charge })
+        reliabilityConfigStore = ReliabilityConfigStore(this)
         corpusConfigStore = CorpusConfigStore(this)
+        messageSampleRepository = MessageSampleRepository(
+            context = this,
+            database = database,
+            configStore = corpusConfigStore,
+            chargeRulesProvider = { forwardConfigStore.config.value.charge }
+        )
         corpusRepository = CorpusRepository(database, corpusConfigStore)
         corpusExporter = VocalLabCorpusExporter(this, corpusRepository)
         corpusSynthesizer = VocalLabCorpusSynthesizer(
@@ -192,7 +224,10 @@ class NotiClawApp : Application() {
                     onInferenceTimeout = onInferenceTimeout
                 ),
                 forwardSinkPlugin,
-                CorpusCollectorSinkPlugin(corpusRepository = corpusRepository)
+                CorpusCollectorSinkPlugin(
+                    corpusRepository = corpusRepository,
+                    messageSampleRepository = messageSampleRepository
+                )
             )
         )
         pluginOrchestrator = PluginOrchestrator(
@@ -207,6 +242,8 @@ class NotiClawApp : Application() {
                 )
             }
         )
+
+        restoreBackgroundWork()
 
         Timber.i(
             "event=app_started version=%s(%d) debug=%s sdk=%d plugins=%d",
@@ -226,6 +263,7 @@ class NotiClawApp : Application() {
             actionExecutor = ActionEngine(context = this, canceller = canceller),
             forwardCoordinator = forwardCoordinator,
             forwardSinkPlugin = forwardSinkPlugin,
+            chargeAlertNotifier = chargeAlertNotifier,
             isForwardSinkEnabled = {
                 pluginRegistry.isPluginEnabled(
                     ForwardSinkPlugin.PLUGIN_ID,
@@ -233,6 +271,21 @@ class NotiClawApp : Application() {
                 )
             }
         )
+
+    /**
+     * Idempotent: restarts the optional keep-alive service and re-schedules queued
+     * forwards. Listener re-binding is left to the listener and the keep-alive watchdog,
+     * which can tell a lost binding from one that has not connected yet.
+     */
+    fun restoreBackgroundWork() {
+        runCatching {
+            KeepAliveService.sync(this, reliabilityConfigStore.config.value.keepAliveEnabled)
+            if (forwardConfigStore.config.value.egressAllowed) {
+                forwardScheduler.ensureRecoveryScheduled()
+                forwardScheduler.recoverNow()
+            }
+        }.onFailure { Timber.w(it, "event=restore_background_work_failed") }
+    }
 
     override fun onTrimMemory(level: Int) {
         Timber.w("event=memory_trim level=%d", level)

@@ -16,7 +16,12 @@ data class CorpusConfig(
     val stripEmoji: Boolean = true,
     val autoApproveHighQuality: Boolean = true,
     val anonymizeSourceOnExport: Boolean = true,
-    val minCjkChars: Int = 4
+    val minCjkChars: Int = 4,
+    /** Keeps labeled notification / SMS samples locally for JSON / CSV export. */
+    val messageSamplesEnabled: Boolean = true,
+    val exportMaskPhoneNumbers: Boolean = true,
+    val exportMaskVerificationCodes: Boolean = true,
+    val exportMaskAmounts: Boolean = true
 ) {
     fun toExtractionOptions(): CorpusExtractionOptions = CorpusExtractionOptions(
         minCjkChars = minCjkChars.coerceIn(2, 20),
@@ -44,6 +49,10 @@ class CorpusConfigStore(context: Context) {
             putBoolean(KEY_AUTO_APPROVE, updated.autoApproveHighQuality)
             putBoolean(KEY_ANONYMIZE_SOURCE, updated.anonymizeSourceOnExport)
             putInt(KEY_MIN_CJK, updated.minCjkChars)
+            putBoolean(KEY_MESSAGE_SAMPLES, updated.messageSamplesEnabled)
+            putBoolean(KEY_MASK_PHONES, updated.exportMaskPhoneNumbers)
+            putBoolean(KEY_MASK_CODES, updated.exportMaskVerificationCodes)
+            putBoolean(KEY_MASK_AMOUNTS, updated.exportMaskAmounts)
         }
         _config.value = updated
     }
@@ -60,7 +69,11 @@ class CorpusConfigStore(context: Context) {
             stripEmoji = preferences.getBoolean(KEY_STRIP_EMOJI, true),
             autoApproveHighQuality = preferences.getBoolean(KEY_AUTO_APPROVE, true),
             anonymizeSourceOnExport = preferences.getBoolean(KEY_ANONYMIZE_SOURCE, true),
-            minCjkChars = preferences.getInt(KEY_MIN_CJK, 4).coerceIn(2, 20)
+            minCjkChars = preferences.getInt(KEY_MIN_CJK, 4).coerceIn(2, 20),
+            messageSamplesEnabled = preferences.getBoolean(KEY_MESSAGE_SAMPLES, true),
+            exportMaskPhoneNumbers = preferences.getBoolean(KEY_MASK_PHONES, true),
+            exportMaskVerificationCodes = preferences.getBoolean(KEY_MASK_CODES, true),
+            exportMaskAmounts = preferences.getBoolean(KEY_MASK_AMOUNTS, true)
         )
     }
 
@@ -74,5 +87,9 @@ class CorpusConfigStore(context: Context) {
         const val KEY_AUTO_APPROVE = "auto_approve_high_quality"
         const val KEY_ANONYMIZE_SOURCE = "anonymize_source_on_export"
         const val KEY_MIN_CJK = "min_cjk_chars"
+        const val KEY_MESSAGE_SAMPLES = "message_samples_enabled"
+        const val KEY_MASK_PHONES = "export_mask_phone_numbers"
+        const val KEY_MASK_CODES = "export_mask_verification_codes"
+        const val KEY_MASK_AMOUNTS = "export_mask_amounts"
     }
 }

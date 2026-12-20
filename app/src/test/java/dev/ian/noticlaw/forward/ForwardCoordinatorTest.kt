@@ -6,23 +6,32 @@ import dev.ian.noticlaw.domain.analyzer.NotificationDecision
 import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.notification.NormalizedMessage
 import dev.ian.noticlaw.testNotification
+import dev.ian.noticlaw.domain.message.ChargeRules
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 class ForwardCoordinatorTest {
     private class RecordingScheduler : ForwardScheduler {
         val calls = mutableListOf<Pair<ForwardTargetType, Long>>()
         val delays = mutableListOf<Long>()
-        override fun enqueue(
+        val priorities = mutableListOf<Boolean>()
+        var accept = true
+        override suspend fun enqueue(
             message: ForwardMessage,
             target: ForwardTargetType,
             auditId: Long,
-            delayMillis: Long
-        ) {
+            delayMillis: Long,
+            highPriority: Boolean
+        ): Boolean {
             calls += target to auditId
             delays += delayMillis
+            priorities += highPriority
+            return accept
         }
     }
 
@@ -51,7 +60,7 @@ class ForwardCoordinatorTest {
     )
 
     @Test
-    fun plansOnlyConfiguredTargetsWithoutAi() {
+    fun plansOnlyConfiguredTargetsWithoutAi() = runTest {
         val plan = coordinator.plan(testNotification(), decision)
         assertEquals(listOf(ForwardTargetType.BARK), plan?.targets)
         coordinator.enqueue(plan!!, 7L)
@@ -59,7 +68,7 @@ class ForwardCoordinatorTest {
     }
 
     @Test
-    fun immediateWhenPresenceConditionIsOff() {
+    fun immediateWhenPresenceConditionIsOff() = runTest {
         val plan = coordinator.plan(testNotification(), decision)
         assertEquals(0L, plan?.delayMillis)
         coordinator.enqueue(plan!!, 1L)
@@ -111,6 +120,56 @@ class ForwardCoordinatorTest {
             )
         )
         assertEquals("new code 42", coordinator.plan(notification, decision)?.message?.body)
+    }
+
+    @Test
+    fun chargeMessageBypassesContentAndPresenceConditions() = runTest {
+        config = config.copy(
+            rule = config.rule.copy(
+                keywordPattern = "never-matches",
+                onlyWhenLockedOrScreenOff = true,
+                confirmDelaySeconds = 60,
+                minPriority = Priority.HIGH
+            )
+        )
+        val charge = testNotification(body = "【美团】美团单车骑行卡自动续费，扣款9.90元")
+        val plan = coordinator.plan(charge, decision)
+        assertNotNull(plan)
+        assertTrue(plan!!.highPriority)
+        assertEquals(0L, plan.delayMillis)
+        assertEquals("9.90", plan.message.charge?.amount)
+        assertEquals("美团单车", plan.message.charge?.merchant)
+        coordinator.enqueue(plan, 3L)
+        assertEquals(listOf(true), scheduler.priorities)
+
+        assertNull("other messages still follow the rule", coordinator.plan(testNotification(), decision))
+    }
+
+    @Test
+    fun chargeStillRespectsSourceAppFilter() {
+        config = config.copy(rule = config.rule.copy(packages = setOf("com.android.mms")))
+        assertNull(coordinator.plan(testNotification(body = "自动续费，扣款9.90元"), decision))
+    }
+
+    @Test
+    fun chargeIsMarkedButNotPrioritizedWhenHighPriorityIsOff() {
+        config = config.copy(charge = ChargeRules(forwardHighPriority = false))
+        val plan = coordinator.plan(testNotification(body = "自动续费，扣款9.90元"), decision)
+        assertFalse(plan!!.highPriority)
+        assertEquals("9.90", plan.message.charge?.amount)
+    }
+
+    @Test
+    fun disabledChargeDetectionLeavesMessagePlain() {
+        config = config.copy(charge = ChargeRules(enabled = false))
+        assertNull(coordinator.plan(testNotification(body = "自动续费，扣款9.90元"), decision)?.message?.charge)
+    }
+
+    @Test
+    fun queueDuplicatesAreReportedToCaller() = runTest {
+        val plan = coordinator.plan(testNotification(), decision)!!
+        scheduler.accept = false
+        assertEquals(listOf(ForwardTargetType.BARK), coordinator.enqueue(plan, 1L))
     }
 
     @Test

@@ -2,11 +2,16 @@ package dev.ian.noticlaw.forward
 
 import androidx.work.Data
 import androidx.work.workDataOf
+import dev.ian.noticlaw.domain.message.ChargeAlert
+import dev.ian.noticlaw.domain.message.ChargeKind
 
 data class ForwardWork(
     val message: ForwardMessage,
     val target: ForwardTargetType,
-    val auditId: Long
+    val auditId: Long,
+    /** Row in the local forward queue, or 0 for work enqueued before the queue existed. */
+    val queueId: Long = 0L,
+    val highPriority: Boolean = false
 )
 
 object ForwardWorkData {
@@ -14,10 +19,18 @@ object ForwardWorkData {
     private const val MAX_FIELD_CHARS = 200
     private const val NO_SLOT = -1
 
-    fun encode(message: ForwardMessage, target: ForwardTargetType, auditId: Long): Data =
+    fun encode(
+        message: ForwardMessage,
+        target: ForwardTargetType,
+        auditId: Long,
+        queueId: Long = 0L,
+        highPriority: Boolean = false
+    ): Data =
         workDataOf(
             "target" to target.name,
             "auditId" to auditId,
+            "queueId" to queueId,
+            "highPriority" to highPriority,
             "title" to message.title?.take(MAX_FIELD_CHARS),
             "body" to message.body.take(MAX_BODY_CHARS),
             "sender" to message.sender?.take(MAX_FIELD_CHARS),
@@ -26,7 +39,11 @@ object ForwardWorkData {
             "timestamp" to message.timestamp,
             "simSlot" to (message.simSlot ?: NO_SLOT),
             "source" to message.source.name,
-            "key" to message.notificationKey
+            "key" to message.notificationKey,
+            "chargeKind" to message.charge?.kind?.name,
+            "chargeAmount" to message.charge?.amount,
+            "chargeMerchant" to message.charge?.merchant?.take(MAX_FIELD_CHARS),
+            "chargeKeyword" to message.charge?.matchedKeyword?.take(MAX_FIELD_CHARS)
         )
 
     fun decode(data: Data): ForwardWork? {
@@ -46,10 +63,23 @@ object ForwardWorkData {
                 source = data.getString("source")
                     ?.let { runCatching { ForwardSource.valueOf(it) }.getOrNull() }
                     ?: ForwardSource.NOTIFICATION,
-                notificationKey = data.getString("key")
+                notificationKey = data.getString("key"),
+                charge = decodeCharge(
+                    kind = data.getString("chargeKind"),
+                    amount = data.getString("chargeAmount"),
+                    merchant = data.getString("chargeMerchant"),
+                    keyword = data.getString("chargeKeyword")
+                )
             ),
             target = target,
-            auditId = data.getLong("auditId", 0L)
+            auditId = data.getLong("auditId", 0L),
+            queueId = data.getLong("queueId", 0L),
+            highPriority = data.getBoolean("highPriority", false)
         )
+    }
+
+    internal fun decodeCharge(kind: String?, amount: String?, merchant: String?, keyword: String?): ChargeAlert? {
+        val parsed = kind?.let { runCatching { ChargeKind.valueOf(it) }.getOrNull() } ?: return null
+        return ChargeAlert(parsed, amount, merchant, keyword.orEmpty())
     }
 }
