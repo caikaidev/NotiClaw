@@ -5,7 +5,9 @@ import dev.ian.noticlaw.domain.analyzer.DecisionMerger
 import dev.ian.noticlaw.domain.analyzer.NotificationAnalyzer
 import dev.ian.noticlaw.domain.rules.FastRuleEngine
 import dev.ian.noticlaw.domain.rules.RuleDecision
+import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import kotlinx.coroutines.TimeoutCancellationException
+import timber.log.Timber
 
 /**
  * Serial pre-processing plugin that strips invisible zero-width formatting marks and
@@ -113,12 +115,20 @@ class FastRuleDecisionPlugin(
 /**
  * Serial decision plugin wrapping local/remote [NotificationAnalyzer] through
  * [InferenceScheduler] so on-device inference stays strictly serialized.
+ *
+ * A cold local model takes longer to load than the inference budget, so when it is
+ * not loaded yet (or [modelWaitBypass] names a reason, e.g. a charge notice) the
+ * plugin returns the rule result at once with [NotificationDecision.modelDeferred]
+ * set; the caller hands the notification to [DeferredModelAnalyzer].
  */
 class AiModelDecisionPlugin(
     private val analyzer: NotificationAnalyzer,
     private val scheduler: InferenceScheduler,
     private val merger: DecisionMerger = DecisionMerger(),
-    private val onInferenceTimeout: () -> Unit = {}
+    private val onInferenceTimeout: () -> Unit = {},
+    private val isModelLoaded: () -> Boolean = { true },
+    private val onModelCold: () -> Unit = {},
+    private val modelWaitBypass: (NormalizedNotification) -> String? = { null }
 ) : DecisionPlugin {
     override val metadata: PluginMetadata = PluginMetadata(
         id = PLUGIN_ID,
@@ -157,6 +167,16 @@ class AiModelDecisionPlugin(
             )
         }
 
+        val bypassReason = runCatching { modelWaitBypass(notification) }.getOrNull()
+        if (bypassReason != null) {
+            if (!isModelLoaded()) onModelCold()
+            return deferred("$DEFERRED_BYPASS_PREFIX$bypassReason")
+        }
+        if (!isModelLoaded()) {
+            onModelCold()
+            return deferred(DEFERRED_COLD_REASON)
+        }
+
         var modelDurationMillis: Long? = null
         val modelResult = scheduler.run {
             val startedAt = System.nanoTime()
@@ -166,14 +186,23 @@ class AiModelDecisionPlugin(
                 modelDurationMillis = (System.nanoTime() - startedAt) / 1_000_000L
             }
         }
-        modelResult.exceptionOrNull()?.let { failure ->
-            if (failure is TimeoutCancellationException) {
-                onInferenceTimeout()
-            }
+        val timedOut = modelResult.exceptionOrNull() is TimeoutCancellationException
+        if (timedOut) {
+            onInferenceTimeout()
+            Timber.w(
+                "event=model_timeout_fallback key=%s timeoutMs=%d",
+                notification.key,
+                scheduler.inferenceTimeout
+            )
         }
-        val decision = merger
+        val merged = merger
             .merge(notification, RuleDecision.NoMatch, modelResult)
             .copy(modelDurationMillis = modelDurationMillis)
+        val decision = if (timedOut) {
+            merged.copy(fallbackReason = DecisionMerger.modelTimeoutReason(scheduler.inferenceTimeout))
+        } else {
+            merged
+        }
 
         return DecisionPluginOutcome.Decided(
             decision = decision,
@@ -182,7 +211,16 @@ class AiModelDecisionPlugin(
         )
     }
 
+    private fun deferred(reason: String) = DecisionPluginOutcome.Decided(
+        decision = merger.modelDeferred(reason),
+        shortCircuit = true,
+        detail = reason
+    )
+
     companion object {
         const val PLUGIN_ID = "ai_model_decision"
+        const val DEFERRED_COLD_REASON =
+            "Local model is still loading; decided by rules, model verdict follows in the background."
+        const val DEFERRED_BYPASS_PREFIX = "Model not awaited (rule hit): "
     }
 }

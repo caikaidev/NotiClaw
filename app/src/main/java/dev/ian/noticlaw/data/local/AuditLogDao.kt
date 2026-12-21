@@ -17,6 +17,30 @@ interface AuditLogDao {
     @Query("UPDATE audit_log SET forwardStatus = :status, forwardDetail = :detail WHERE id = :id")
     suspend fun updateForward(id: Long, status: String?, detail: String?)
 
+    @Query(
+        "UPDATE audit_log SET verdict = :verdict, requestedAction = :requestedAction, " +
+            "decisionSource = :decisionSource, confidence = :confidence, reason = :reason, " +
+            "fallbackReason = :fallbackReason, responseBody = :summary, " +
+            "modelDurationMillis = :modelDurationMillis WHERE id = :id"
+    )
+    suspend fun updateDecision(
+        id: Long,
+        verdict: String,
+        requestedAction: String,
+        decisionSource: String,
+        confidence: Float,
+        reason: String,
+        fallbackReason: String?,
+        summary: String?,
+        modelDurationMillis: Long?
+    )
+
+    @Query(
+        "UPDATE audit_log SET forwardTargets = :targets, forwardStatus = :status, " +
+            "forwardDetail = :detail WHERE id = :id"
+    )
+    suspend fun updateForwardPlan(id: Long, targets: String, status: String, detail: String)
+
     @Query("UPDATE audit_log SET pluginTrace = :pluginTrace WHERE id = :id")
     suspend fun updatePluginTrace(id: Long, pluginTrace: String?)
 

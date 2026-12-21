@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.domain.analyzer.Priority
+import dev.ian.noticlaw.domain.message.ChargeRules
 import dev.ian.noticlaw.forward.BarkConfig
 import dev.ian.noticlaw.forward.ForwardConfig
 import dev.ian.noticlaw.forward.ForwardPreset
@@ -94,6 +95,20 @@ fun ForwardSettingsSection(
     }
     var minPriority by remember(config.rule.minPriority) { mutableStateOf(config.rule.minPriority) }
     var targets by remember(config.rule.targets) { mutableStateOf(config.rule.targets) }
+    var chargeEnabled by remember(config.charge.enabled) { mutableStateOf(config.charge.enabled) }
+    var chargeHighPriority by remember(config.charge.forwardHighPriority) {
+        mutableStateOf(config.charge.forwardHighPriority)
+    }
+    var chargeLocalAlert by remember(config.charge.localAlert) { mutableStateOf(config.charge.localAlert) }
+    var chargeKeywords by remember(config.charge.keywords) {
+        mutableStateOf(ChargeRules.formatList(config.charge.keywords))
+    }
+    var chargeExcludes by remember(config.charge.excludeKeywords) {
+        mutableStateOf(ChargeRules.formatList(config.charge.excludeKeywords))
+    }
+    var chargeMerchants by remember(config.charge.merchants) {
+        mutableStateOf(ChargeRules.formatList(config.charge.merchants))
+    }
     var savedMessage by remember { mutableStateOf<String?>(null) }
     var smsGranted by remember { mutableStateOf(hasSmsPermissions(context)) }
     val smsPermissionLauncher = rememberLauncherForActivityResult(
@@ -116,6 +131,44 @@ fun ForwardSettingsSection(
     val barkInvalid = barkServer.isNotBlank() && !isHttpsUrl(barkServer)
     val webhookInvalid = webhookUrl.isNotBlank() && !isHttpsUrl(webhookUrl)
     val canSave = !senderInvalid && !keywordInvalid && !barkInvalid && !webhookInvalid
+    val draftCharge = ChargeRules(
+        enabled = chargeEnabled,
+        forwardHighPriority = chargeHighPriority,
+        localAlert = chargeLocalAlert,
+        keywords = ChargeRules.parseList(chargeKeywords),
+        excludeKeywords = ChargeRules.parseList(chargeExcludes),
+        merchants = ChargeRules.parseList(chargeMerchants)
+    )
+    val draftConfig = config.copy(
+        rule = draftRule,
+        charge = draftCharge,
+        bark = BarkConfig(barkServer, barkKey),
+        webhook = WebhookConfig(webhookUrl),
+        telegram = TelegramConfig(telegramToken, telegramChat)
+    )
+    val testRunning = testState is ForwardTestState.Running
+    val testActions = ForwardTargetType.entries.associateWith { type ->
+        forwardTestAction(
+            saved = config,
+            draft = draftConfig,
+            type = type,
+            draftValid = canSave,
+            testRunning = testRunning
+        )
+    }
+    val saveAndTest: (ForwardTargetType) -> Unit = { type ->
+        when (testActions.getValue(type)) {
+            ForwardTestAction.UNAVAILABLE -> Unit
+            ForwardTestAction.TEST -> onTest(type)
+            ForwardTestAction.SAVE_THEN_TEST -> {
+                val saved = onSave(draftConfig)
+                savedMessage = resources.getString(
+                    if (saved) R.string.forward_saved else R.string.forward_save_failed
+                )
+                if (saved) onTest(type)
+            }
+        }
+    }
 
     SectionCard {
         SwitchRow(
@@ -132,6 +185,73 @@ fun ForwardSettingsSection(
         )
     }
 
+    SectionCard(title = stringResource(R.string.charge_rules_title)) {
+        SwitchRow(
+            title = stringResource(R.string.charge_rules_enable),
+            description = stringResource(R.string.charge_rules_enable_desc),
+            checked = chargeEnabled,
+            onCheckedChange = { chargeEnabled = it; savedMessage = null },
+            modifier = Modifier.testTag("charge_rules_switch")
+        )
+        ExpandableSection(visible = chargeEnabled) {
+            SwitchRow(
+                title = stringResource(R.string.charge_rules_high_priority),
+                description = stringResource(R.string.charge_rules_high_priority_desc),
+                checked = chargeHighPriority,
+                onCheckedChange = { chargeHighPriority = it; savedMessage = null }
+            )
+            SwitchRow(
+                title = stringResource(R.string.charge_rules_local_alert),
+                description = stringResource(R.string.charge_rules_local_alert_desc),
+                checked = chargeLocalAlert,
+                onCheckedChange = { chargeLocalAlert = it; savedMessage = null }
+            )
+            OutlinedTextField(
+                value = chargeKeywords,
+                onValueChange = { chargeKeywords = it; savedMessage = null },
+                label = { Text(stringResource(R.string.charge_rules_keywords_label)) },
+                supportingText = { Text(stringResource(R.string.charge_rules_list_hint)) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = chargeExcludes,
+                onValueChange = { chargeExcludes = it; savedMessage = null },
+                label = { Text(stringResource(R.string.charge_rules_excludes_label)) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = chargeMerchants,
+                onValueChange = { chargeMerchants = it; savedMessage = null },
+                label = { Text(stringResource(R.string.charge_rules_merchants_label)) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            TextButton(
+                onClick = {
+                    chargeKeywords = ChargeRules.formatList(ChargeRules.DEFAULT_KEYWORDS)
+                    chargeExcludes = ChargeRules.formatList(ChargeRules.DEFAULT_EXCLUDE_KEYWORDS)
+                    chargeMerchants = ChargeRules.formatList(ChargeRules.DEFAULT_MERCHANTS)
+                    savedMessage = null
+                },
+                modifier = Modifier.align(Alignment.End)
+            ) { Text(stringResource(R.string.charge_rules_reset)) }
+        }
+        OutlinedButton(
+            onClick = {
+                val saved = onSave(config.copy(charge = draftCharge))
+                savedMessage = resources.getString(
+                    if (saved) R.string.forward_saved else R.string.forward_save_failed
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("charge_rules_save_button")
+        ) { Text(stringResource(R.string.charge_rules_save)) }
+        if (!config.enabled) {
+            savedMessage?.let { HintText(it, color = MaterialTheme.colorScheme.primary) }
+        }
+    }
+
     ExpandableSection(visible = config.enabled) {
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
             SectionCard(title = stringResource(R.string.forward_targets_title)) {
@@ -139,10 +259,9 @@ fun ForwardSettingsSection(
                     label = stringResource(R.string.forward_target_bark),
                     selected = ForwardTargetType.BARK in targets,
                     onSelectedChange = { targets = targets.toggle(ForwardTargetType.BARK, it) },
-                    testState = testState,
                     targetType = ForwardTargetType.BARK,
-                    testEnabled = config.isConfigured(ForwardTargetType.BARK),
-                    onTest = onTest
+                    testAction = testActions.getValue(ForwardTargetType.BARK),
+                    onTest = saveAndTest
                 )
                 ExpandableSection(visible = ForwardTargetType.BARK in targets) {
                     OutlinedTextField(
@@ -171,10 +290,9 @@ fun ForwardSettingsSection(
                     label = stringResource(R.string.forward_target_webhook),
                     selected = ForwardTargetType.WEBHOOK in targets,
                     onSelectedChange = { targets = targets.toggle(ForwardTargetType.WEBHOOK, it) },
-                    testState = testState,
                     targetType = ForwardTargetType.WEBHOOK,
-                    testEnabled = config.isConfigured(ForwardTargetType.WEBHOOK),
-                    onTest = onTest
+                    testAction = testActions.getValue(ForwardTargetType.WEBHOOK),
+                    onTest = saveAndTest
                 )
                 ExpandableSection(visible = ForwardTargetType.WEBHOOK in targets) {
                     OutlinedTextField(
@@ -196,10 +314,9 @@ fun ForwardSettingsSection(
                     label = stringResource(R.string.forward_target_telegram),
                     selected = ForwardTargetType.TELEGRAM in targets,
                     onSelectedChange = { targets = targets.toggle(ForwardTargetType.TELEGRAM, it) },
-                    testState = testState,
                     targetType = ForwardTargetType.TELEGRAM,
-                    testEnabled = config.isConfigured(ForwardTargetType.TELEGRAM),
-                    onTest = onTest
+                    testAction = testActions.getValue(ForwardTargetType.TELEGRAM),
+                    onTest = saveAndTest
                 )
                 ExpandableSection(visible = ForwardTargetType.TELEGRAM in targets) {
                     OutlinedTextField(
@@ -216,6 +333,16 @@ fun ForwardSettingsSection(
                         label = { Text(stringResource(R.string.forward_telegram_chat_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (testActions.any { (type, action) ->
+                        type in targets && action == ForwardTestAction.SAVE_THEN_TEST
+                    }
+                ) {
+                    HintText(
+                        text = stringResource(R.string.forward_test_saves_first),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("forward_test_saves_first_hint")
                     )
                 }
                 when (testState) {
@@ -249,6 +376,12 @@ fun ForwardSettingsSection(
                             presets = if (it) presets + preset else presets - preset
                             savedMessage = null
                         }
+                    )
+                }
+                ExpandableSection(visible = ForwardPreset.VERIFICATION_CODE in presets) {
+                    HintText(
+                        text = stringResource(R.string.forward_verification_code_warning),
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
                 OutlinedTextField(
@@ -375,14 +508,7 @@ fun ForwardSettingsSection(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        val saved = onSave(
-                            config.copy(
-                                rule = draftRule,
-                                bark = BarkConfig(barkServer, barkKey),
-                                webhook = WebhookConfig(webhookUrl),
-                                telegram = TelegramConfig(telegramToken, telegramChat)
-                            )
-                        )
+                        val saved = onSave(draftConfig)
                         savedMessage = resources.getString(
                             if (saved) R.string.forward_saved else R.string.forward_save_failed
                         )
@@ -431,9 +557,8 @@ private fun ForwardTargetEditor(
     label: String,
     selected: Boolean,
     onSelectedChange: (Boolean) -> Unit,
-    testState: ForwardTestState,
     targetType: ForwardTargetType,
-    testEnabled: Boolean,
+    testAction: ForwardTestAction,
     onTest: (ForwardTargetType) -> Unit
 ) {
     Row(
@@ -449,9 +574,18 @@ private fun ForwardTargetEditor(
         if (selected) {
             TextButton(
                 onClick = { onTest(targetType) },
-                enabled = testEnabled && testState !is ForwardTestState.Running
+                enabled = testAction != ForwardTestAction.UNAVAILABLE,
+                modifier = Modifier.testTag("forward_test_${targetType.name.lowercase()}")
             ) {
-                Text(stringResource(R.string.forward_test_push))
+                Text(
+                    stringResource(
+                        if (testAction == ForwardTestAction.SAVE_THEN_TEST) {
+                            R.string.forward_save_and_test_push
+                        } else {
+                            R.string.forward_test_push
+                        }
+                    )
+                )
             }
         }
     }

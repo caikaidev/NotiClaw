@@ -9,6 +9,10 @@
     <!-- Only used by user-enabled conditional forwarding (Bark / Webhook / Telegram)
          and the optional remote AI model. Nothing is sent until the user enables it. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional keep-alive service (off by default) and restoring queued forwards after reboot. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Optional: SMS_RECEIVED broadcast supplements notification capture for
          conditional forwarding (SIM slot, messages hidden from notifications).
@@ -64,6 +68,24 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".service.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps user-enabled SMS and notification forwarding running on devices whose system kills background apps." />
+        </service>
+
+        <receiver
+            android:name=".service.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".forward.sms.SmsReceiver"

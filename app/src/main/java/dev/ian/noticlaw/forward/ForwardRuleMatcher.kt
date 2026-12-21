@@ -15,6 +15,17 @@ class ForwardRuleMatcher(private val deviceState: DeviceStateChecker) {
         return true
     }
 
+    /**
+     * Charge notices bypass the content, AI-priority and presence conditions so a
+     * debit is pushed at once, but stay limited to the user's chosen source apps.
+     */
+    fun matchesCharge(rule: ForwardRule, message: ForwardMessage): Boolean {
+        if (message.charge == null) return false
+        if (rule.targets.isEmpty()) return false
+        if (rule.packages.isNotEmpty() && message.packageName !in rule.packages) return false
+        return true
+    }
+
     private fun matchesContent(rule: ForwardRule, body: String): Boolean {
         if (rule.presets.isEmpty()) return matchesPattern(rule.keywordPattern, body)
         if (rule.presets.any { it.pattern.containsMatchIn(body) }) return true

@@ -1,5 +1,7 @@
 package dev.ian.noticlaw.forward
 
+import dev.ian.noticlaw.domain.message.ChargeRules
+
 data class BarkConfig(
     val serverUrl: String = DEFAULT_SERVER_URL,
     val deviceKey: String = ""
@@ -37,7 +39,9 @@ data class ForwardConfig(
     val rule: ForwardRule = ForwardRule(),
     val bark: BarkConfig = BarkConfig(),
     val webhook: WebhookConfig = WebhookConfig(),
-    val telegram: TelegramConfig = TelegramConfig()
+    val telegram: TelegramConfig = TelegramConfig(),
+    /** Charge-notice detection; also drives the on-device alert when forwarding is off. */
+    val charge: ChargeRules = ChargeRules()
 ) {
     /** Content may leave the device only after the master switch and the disclosure. */
     val egressAllowed: Boolean get() = enabled && riskAcknowledged

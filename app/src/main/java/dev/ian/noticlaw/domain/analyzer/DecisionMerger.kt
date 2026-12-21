@@ -86,6 +86,15 @@ class DecisionMerger(
     fun analysisDisabled(): NotificationDecision =
         defaultKeep("The source app is not selected for monitoring.")
 
+    companion object {
+        fun modelTimeoutReason(timeoutMillis: Long): String =
+            "Model timed out after $timeoutMillis ms; kept the rule result."
+    }
+
+    /** Rule-only result used while the model verdict is computed in the background. */
+    fun modelDeferred(reason: String): NotificationDecision =
+        defaultKeep(reason).copy(modelDeferred = true)
+
     fun noSemanticRuleConfigured(): NotificationDecision = defaultKeep(
         "No semantic rule is configured for the source app; model analysis was skipped."
     )

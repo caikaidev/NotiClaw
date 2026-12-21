@@ -23,7 +23,7 @@ feature tiers, no app limits, and no telemetry or analytics.
 | Rule configuration | Implemented | Monitor unlimited apps and save per-app semantic rules — completely free with no tier limits |
 | AI pipeline | Implemented | On-device LiteRT-LM model import, serialized inference, structured response parsing, timeout fallback, plus optional OpenAI-compatible remote model |
 | Safety controls | Implemented | Rules run before AI, low-quality observations fail open, model failures keep the source notification, automatic model-driven dismissal is disabled |
-| Conditional forwarding | Implemented | Off-by-default forwarding of matching notifications/SMS to Bark, Webhook or Telegram with WorkManager retries, per-target audit status, and optional `SMS_RECEIVED` capture |
+| Conditional forwarding | Implemented | Off-by-default forwarding of matching notifications/SMS to Bark, Webhook or Telegram with WorkManager retries, a persistent retry queue, dedup, high-priority charge alerts, per-target audit status, and optional `SMS_RECEIVED` capture |
 | Diagnostics & corpus | Implemented | Tap-to-expand audit log, filter chips, local support bundle export, and VocalLab corpus tools |
 | UI & design | Implemented | Material Design 3 with dynamic color, spring-based motion, collapsible top bars, and adaptive layouts |
 
@@ -135,11 +135,35 @@ first activation shows a risk disclosure.
   Android Keystore key and excluded from backups. Server and webhook URLs must
   use HTTPS.
 - Delivery uses WorkManager with a network constraint and exponential backoff
-  (up to 5 attempts). Results are recorded per target in the audit log.
+  (up to 5 attempts per round). Each forward is also written to a local retry
+  queue: when a round fails, the item is parked and retried later (15 minutes,
+  doubling up to 2 hours, for up to 4 rounds within 24 hours). A periodic recovery job and the
+  boot receiver reschedule anything still pending after the process is killed
+  or the phone restarts. **Status > Retry now** sends everything pending at
+  once. Results are recorded per target in the audit log.
+- Duplicates are suppressed per target, including the same SMS seen through
+  both the notification and the `SMS_RECEIVED` paths and truncated copies of it.
+- **Charge alerts:** SMS and notifications that look like debits, auto-renewals,
+  auto-payments, upcoming charges, or failed charges (for example bike-share
+  passes, bank debits, and subscription renewals) are forwarded at high priority
+  with the amount and merchant in the title. Bark uses the time-sensitive level
+  and Webhook payloads include a `charge` object. The keywords, exclusions, and
+  merchant list are editable under **Settings > Conditional forwarding > Charge
+  alerts**, and an optional local heads-up notification works without any target.
+- Forwarding verification codes adds a safety notice to the forwarded text.
 
-**Chinese Android ROMs:** turn off the system's "verification code security
-protection" (验证码安全保护) for messages, and set NotiClaw's battery usage to
-"unrestricted" so forwarding keeps running in the background.
+**Status page:** **Home > Status** lists every permission and system setting
+forwarding depends on (notification access, notification permission, battery
+optimization, SMS permission, forwarding targets, queue health) and opens the
+matching system screen. On vivo / iQOO (OriginOS) it also links to autostart
+and high background power use. These OEM screens cannot be detected, so you
+mark them done yourself. An optional keep-alive foreground notification shows
+the forwarding state and pending queue size.
+
+**Chinese Android ROMs (OriginOS checklist):** allow autostart (自启动), allow
+high background power use (后台高耗电), set battery usage to unrestricted, keep
+notification access on, lock NotiClaw in recent tasks, and turn off the
+system's "verification code security protection" (验证码安全保护) for messages.
 
 ## Privacy and security
 
@@ -151,8 +175,13 @@ protection" (验证码安全保护) for messages, and set NotiClaw's battery usa
 - NotiClaw does not pass notification content to browsers, share intents, or
   exported services.
 - No analytics, advertising, or crash-upload SDK is included.
-- While a forward is pending, WorkManager keeps the message text in its local
-  database until the work is pruned.
+- While a forward is pending, WorkManager and the local retry queue keep the
+  message text in the app database. The queue clears the text once the message
+  is sent and prunes entries after 24 hours.
+- **Message samples** (Home > Message samples) store labeled notification and
+  SMS samples locally for building test corpora. Nothing is uploaded. JSON or
+  CSV export goes through the system file picker, and phone numbers,
+  verification codes, and amounts are masked by default before export.
 
 See [SECURITY.md](SECURITY.md) for reporting and security boundaries.
 

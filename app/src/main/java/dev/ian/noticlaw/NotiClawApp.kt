@@ -11,6 +11,7 @@ import dev.ian.noticlaw.ai.remote.RemoteChatAnalyzer
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.corpus.CorpusConfigStore
 import dev.ian.noticlaw.corpus.CorpusRepository
+import dev.ian.noticlaw.corpus.MessageSampleRepository
 import dev.ian.noticlaw.corpus.VocalLabCorpusExporter
 import dev.ian.noticlaw.corpus.VocalLabCorpusSynthesizer
 import dev.ian.noticlaw.data.local.NotiClawDatabase
@@ -18,6 +19,9 @@ import dev.ian.noticlaw.diagnostics.DiagnosticFileTree
 import dev.ian.noticlaw.domain.action.ActionEngine
 import dev.ian.noticlaw.domain.action.NotificationCanceller
 import dev.ian.noticlaw.domain.analyzer.DecisionMerger
+import dev.ian.noticlaw.domain.analyzer.DeferredModelAnalyzer
+import dev.ian.noticlaw.domain.message.ChargeSmsDetector
+import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
 import dev.ian.noticlaw.domain.plugin.AiModelDecisionPlugin
 import dev.ian.noticlaw.domain.plugin.FastRuleDecisionPlugin
@@ -27,27 +31,38 @@ import dev.ian.noticlaw.domain.rules.FastRuleEngine
 import dev.ian.noticlaw.domain.rules.RuleProvider
 import dev.ian.noticlaw.domain.rules.RuleRepository
 import dev.ian.noticlaw.forward.AndroidDeviceStateSource
+import dev.ian.noticlaw.forward.ChargeAlertNotifier
 import dev.ian.noticlaw.forward.DeviceActivityTracker
 import dev.ian.noticlaw.forward.DeviceStateChecker
 import dev.ian.noticlaw.forward.ForwardAuditRecorder
 import dev.ian.noticlaw.forward.ForwardConfigStore
 import dev.ian.noticlaw.forward.ForwardCoordinator
 import dev.ian.noticlaw.forward.ForwardDeduplicator
+import dev.ian.noticlaw.forward.ForwardMessage
+import dev.ian.noticlaw.forward.ForwardQueueCounts
+import dev.ian.noticlaw.forward.ForwardRetryQueue
 import dev.ian.noticlaw.forward.ForwardRuleMatcher
 import dev.ian.noticlaw.forward.ForwardSender
 import dev.ian.noticlaw.forward.OkHttpForwardSender
+import dev.ian.noticlaw.forward.RoomForwardQueueStore
 import dev.ian.noticlaw.forward.WorkManagerForwardScheduler
 import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
 import dev.ian.noticlaw.plugin.ForwardSinkPlugin
 import dev.ian.noticlaw.plugin.PluginConfigStore
 import dev.ian.noticlaw.plugin.PluginRegistry
 import dev.ian.noticlaw.privacy.DataEgressPolicy
+import dev.ian.noticlaw.service.KeepAliveService
+import dev.ian.noticlaw.service.ListenerHealth
 import dev.ian.noticlaw.service.NotificationProcessor
+import dev.ian.noticlaw.service.ReliabilityConfigStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NotiClawApp : Application() {
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -100,6 +115,21 @@ class NotiClawApp : Application() {
         private set
     lateinit var forwardSinkPlugin: ForwardSinkPlugin
         private set
+    lateinit var forwardQueue: ForwardRetryQueue
+        private set
+    lateinit var forwardQueueCounts: Flow<ForwardQueueCounts>
+        private set
+    lateinit var forwardScheduler: WorkManagerForwardScheduler
+        private set
+    lateinit var chargeAlertNotifier: ChargeAlertNotifier
+        private set
+    lateinit var messageSampleRepository: MessageSampleRepository
+        private set
+    lateinit var reliabilityConfigStore: ReliabilityConfigStore
+        private set
+    lateinit var deferredModelAnalyzer: DeferredModelAnalyzer
+        private set
+    private val warmUpRunning = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -119,6 +149,7 @@ class NotiClawApp : Application() {
             }
         }
 
+        ListenerHealth.init(this)
         database = NotiClawDatabase.getInstance(this)
         modelManager = ModelManager(this)
         localModelEngine = AndroidLiteRtEngine(this, modelManager)
@@ -158,19 +189,40 @@ class NotiClawApp : Application() {
         deviceStateChecker = DeviceStateChecker(
             AndroidDeviceStateSource(this, deviceActivityTracker)
         )
+        val forwardQueueStore = RoomForwardQueueStore(database.forwardQueueDao())
+        forwardQueue = ForwardRetryQueue(forwardQueueStore)
+        forwardQueueCounts = forwardQueueStore.observeCounts()
+        forwardScheduler = WorkManagerForwardScheduler(this, forwardQueue)
         forwardCoordinator = ForwardCoordinator(
             configProvider = { forwardConfigStore.config.value },
             matcher = ForwardRuleMatcher(deviceStateChecker),
             deduplicator = ForwardDeduplicator(),
-            scheduler = WorkManagerForwardScheduler(this)
+            scheduler = forwardScheduler
         )
+        chargeAlertNotifier = ChargeAlertNotifier(this, { forwardConfigStore.config.value.charge })
+        reliabilityConfigStore = ReliabilityConfigStore(this)
         corpusConfigStore = CorpusConfigStore(this)
+        messageSampleRepository = MessageSampleRepository(
+            context = this,
+            database = database,
+            configStore = corpusConfigStore,
+            chargeRulesProvider = { forwardConfigStore.config.value.charge }
+        )
         corpusRepository = CorpusRepository(database, corpusConfigStore)
         corpusExporter = VocalLabCorpusExporter(this, corpusRepository)
         corpusSynthesizer = VocalLabCorpusSynthesizer(
             localEngine = localModelEngine,
             remoteConfig = remoteAiConfigStore.config,
             remoteTransport = remoteTransport
+        )
+
+        deferredModelAnalyzer = DeferredModelAnalyzer(
+            scope = applicationScope,
+            analyzer = routingAnalyzer,
+            scheduler = inferenceScheduler,
+            merger = decisionMerger,
+            warmUp = { routingAnalyzer.isRemoteActive || localModelEngine.warmUp() },
+            onInferenceTimeout = onInferenceTimeout
         )
 
         pluginConfigStore = PluginConfigStore(this)
@@ -189,10 +241,20 @@ class NotiClawApp : Application() {
                     analyzer = routingAnalyzer,
                     scheduler = inferenceScheduler,
                     merger = decisionMerger,
-                    onInferenceTimeout = onInferenceTimeout
+                    onInferenceTimeout = onInferenceTimeout,
+                    isModelLoaded = {
+                        routingAnalyzer.isRemoteActive ||
+                            !localModelEngine.isReady ||
+                            localModelEngine.isLoaded
+                    },
+                    onModelCold = { warmUpLocalModel(reason = "notification") },
+                    modelWaitBypass = ::chargeBypassReason
                 ),
                 forwardSinkPlugin,
-                CorpusCollectorSinkPlugin(corpusRepository = corpusRepository)
+                CorpusCollectorSinkPlugin(
+                    corpusRepository = corpusRepository,
+                    messageSampleRepository = messageSampleRepository
+                )
             )
         )
         pluginOrchestrator = PluginOrchestrator(
@@ -207,6 +269,8 @@ class NotiClawApp : Application() {
                 )
             }
         )
+
+        restoreBackgroundWork()
 
         Timber.i(
             "event=app_started version=%s(%d) debug=%s sdk=%d plugins=%d",
@@ -226,6 +290,8 @@ class NotiClawApp : Application() {
             actionExecutor = ActionEngine(context = this, canceller = canceller),
             forwardCoordinator = forwardCoordinator,
             forwardSinkPlugin = forwardSinkPlugin,
+            chargeAlertNotifier = chargeAlertNotifier,
+            deferredModelAnalyzer = deferredModelAnalyzer,
             isForwardSinkEnabled = {
                 pluginRegistry.isPluginEnabled(
                     ForwardSinkPlugin.PLUGIN_ID,
@@ -233,6 +299,52 @@ class NotiClawApp : Application() {
                 )
             }
         )
+
+    /**
+     * Loads the local model in the background so the first notification does not pay
+     * the cold start. No-op when the remote model is active, no model is installed,
+     * the model is already loaded, or a warm-up is running.
+     */
+    fun warmUpLocalModel(reason: String) {
+        if (routingAnalyzer.isRemoteActive) return
+        if (!warmUpRunning.compareAndSet(false, true)) return
+        applicationScope.launch {
+            try {
+                if (!localModelEngine.isReady || localModelEngine.isLoaded) return@launch
+                Timber.i("event=model_warm_up_started reason=%s", reason)
+                localModelEngine.warmUp()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                Timber.w(failure, "event=model_warm_up_error reason=%s", reason)
+            } finally {
+                warmUpRunning.set(false)
+            }
+        }
+    }
+
+    /** Charge notices are forwarded on rules alone; the model verdict is not awaited. */
+    private fun chargeBypassReason(notification: NormalizedNotification): String? {
+        val charge = forwardConfigStore.config.value.charge
+        if (!charge.enabled) return null
+        val message = ForwardMessage.from(notification)
+        return ChargeSmsDetector.detect(message.body, message.sender, charge)?.let { "charge notice" }
+    }
+
+    /**
+     * Idempotent: restarts the optional keep-alive service and re-schedules queued
+     * forwards. Listener re-binding is left to the listener and the keep-alive watchdog,
+     * which can tell a lost binding from one that has not connected yet.
+     */
+    fun restoreBackgroundWork() {
+        runCatching {
+            KeepAliveService.sync(this, reliabilityConfigStore.config.value.keepAliveEnabled)
+            if (forwardConfigStore.config.value.egressAllowed) {
+                forwardScheduler.ensureRecoveryScheduled()
+                forwardScheduler.recoverNow()
+            }
+        }.onFailure { Timber.w(it, "event=restore_background_work_failed") }
+    }
 
     override fun onTrimMemory(level: Int) {
         Timber.w("event=memory_trim level=%d", level)

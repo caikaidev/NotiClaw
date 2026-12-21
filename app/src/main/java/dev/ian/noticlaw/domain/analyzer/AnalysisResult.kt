@@ -36,5 +36,7 @@ data class NotificationDecision(
     val source: DecisionSource,
     val action: ActionDirective,
     val fallbackReason: String? = null,
-    val modelDurationMillis: Long? = null
+    val modelDurationMillis: Long? = null,
+    /** The model was not awaited; its verdict is filled in later by [DeferredModelAnalyzer]. */
+    val modelDeferred: Boolean = false
 )

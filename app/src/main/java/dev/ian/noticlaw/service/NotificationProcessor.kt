@@ -7,11 +7,16 @@ import dev.ian.noticlaw.data.local.RawNotificationEntity
 import dev.ian.noticlaw.diagnostics.NormalizedNotificationJson
 import dev.ian.noticlaw.domain.action.NotificationActionExecutor
 import dev.ian.noticlaw.domain.analyzer.ActionDirective
+import dev.ian.noticlaw.domain.analyzer.DeferredModelAnalyzer
+import dev.ian.noticlaw.domain.analyzer.DeferredModelRequest
+import dev.ian.noticlaw.domain.analyzer.NotificationDecision
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import dev.ian.noticlaw.domain.plugin.PluginAuditFormat
 import dev.ian.noticlaw.domain.plugin.PluginOrchestrator
 import dev.ian.noticlaw.domain.plugin.PostActionContext
 import dev.ian.noticlaw.domain.rules.RuleProvider
+import dev.ian.noticlaw.forward.ChargeAlertNotifier
+import dev.ian.noticlaw.forward.ForwardAuditRecorder
 import dev.ian.noticlaw.forward.ForwardAuditState
 import dev.ian.noticlaw.forward.ForwardCoordinator
 import dev.ian.noticlaw.forward.ForwardStatus
@@ -25,7 +30,9 @@ class NotificationProcessor(
     private val actionExecutor: NotificationActionExecutor,
     private val forwardCoordinator: ForwardCoordinator? = null,
     private val forwardSinkPlugin: ForwardSinkPlugin? = null,
-    private val isForwardSinkEnabled: () -> Boolean = { true }
+    private val isForwardSinkEnabled: () -> Boolean = { true },
+    private val chargeAlertNotifier: ChargeAlertNotifier? = null,
+    private val deferredModelAnalyzer: DeferredModelAnalyzer? = null
 ) {
     suspend fun process(notification: NormalizedNotification) {
         val processingStartedAt = System.currentTimeMillis()
@@ -62,9 +69,10 @@ class NotificationProcessor(
         )
 
         // Stages 1 & 2: Serial Enrichers -> Serial Decision Plugins (short-circuit & conflict resolution)
+        val rules = ruleProvider.rulesFor(notification)
         val pipelineResult = pluginOrchestrator.runDecisionPipeline(
             notification = notification,
-            rules = ruleProvider.rulesFor(notification)
+            rules = rules
         )
         val enrichedNotification = pipelineResult.enrichedNotification
         val decision = pipelineResult.decision
@@ -86,6 +94,16 @@ class NotificationProcessor(
                 .getOrNull()
         } else {
             null
+        }
+        // Local only, and independent of forwarding, so a debit is seen even with forwarding off.
+        chargeAlertNotifier?.let { notifier ->
+            runCatching { notifier.maybeNotify(enrichedNotification) }
+                .onSuccess { alert ->
+                    if (alert != null) {
+                        Timber.i("event=charge_alert_posted key=%s kind=%s", notification.key, alert.kind)
+                    }
+                }
+                .onFailure { Timber.w(it, "event=charge_alert_failed key=%s", notification.key) }
         }
         // Forwarding keeps the source notification, so it replaces a dismissal.
         val effectiveDecision = if (
@@ -165,6 +183,13 @@ class NotificationProcessor(
             }
         }
 
+        if (decision.modelDeferred) {
+            val forwarded = forwardPlan != null
+            deferredModelAnalyzer?.submit(
+                DeferredModelRequest(auditId, enrichedNotification, rules)
+            ) { late -> applyDeferredDecision(auditId, enrichedNotification, late, forwarded) }
+        }
+
         Timber.i(
             "event=processing_completed package=%s key=%s rawId=%d auditId=%d observation=%s decision=%s source=%s plugin=%s action=%s durationMs=%d",
             enrichedNotification.packageName,
@@ -177,6 +202,52 @@ class NotificationProcessor(
             pipelineResult.winningPluginId,
             actionResult,
             processingDurationMillis
+        )
+    }
+
+    /**
+     * Records the model verdict that arrived after the rule-based handling. A message
+     * the rules did not forward is forwarded now if the verdict makes the rule match
+     * (e.g. a minimum-priority condition); one already forwarded is left alone.
+     */
+    internal suspend fun applyDeferredDecision(
+        auditId: Long,
+        notification: NormalizedNotification,
+        decision: NotificationDecision,
+        alreadyForwarded: Boolean
+    ) {
+        database.auditLogDao().updateDecision(
+            id = auditId,
+            verdict = decision.priority.name,
+            requestedAction = decision.action.name,
+            decisionSource = decision.source.name,
+            confidence = decision.confidence,
+            reason = decision.reason,
+            fallbackReason = decision.fallbackReason,
+            summary = decision.summary,
+            modelDurationMillis = decision.modelDurationMillis
+        )
+        if (alreadyForwarded || !isForwardSinkEnabled()) return
+        val coordinator = forwardCoordinator ?: return
+        val plan = runCatching { coordinator.plan(notification, decision) }
+            .onFailure { Timber.w(it, "event=deferred_forward_plan_failed key=%s", notification.key) }
+            .getOrNull() ?: return
+        database.auditLogDao().updateForwardPlan(
+            id = auditId,
+            targets = plan.targets.joinToString(",") { it.name },
+            status = ForwardStatus.PENDING.name,
+            detail = ForwardAuditState.initial(plan.targets)
+        )
+        val duplicates = coordinator.enqueue(plan, auditId)
+        val recorder = ForwardAuditRecorder(database)
+        duplicates.forEach { target ->
+            recorder.record(auditId, target, ForwardStatus.SKIPPED, ForwardSinkPlugin.DUPLICATE_REASON)
+        }
+        Timber.i(
+            "event=deferred_forward_queued key=%s auditId=%d targets=%d",
+            notification.key,
+            auditId,
+            plan.targets.size - duplicates.size
         )
     }
 

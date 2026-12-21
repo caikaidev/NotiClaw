@@ -1,6 +1,7 @@
 package dev.ian.noticlaw.plugin
 
 import dev.ian.noticlaw.corpus.CorpusRepository
+import dev.ian.noticlaw.corpus.MessageSampleRepository
 import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.domain.plugin.ActionSinkPlugin
 import dev.ian.noticlaw.domain.plugin.PluginExecutionMode
@@ -8,6 +9,7 @@ import dev.ian.noticlaw.domain.plugin.PluginMetadata
 import dev.ian.noticlaw.domain.plugin.PluginStage
 import dev.ian.noticlaw.domain.plugin.PostActionContext
 import dev.ian.noticlaw.domain.plugin.SinkOutcome
+import dev.ian.noticlaw.forward.ForwardAuditRecorder
 import dev.ian.noticlaw.forward.ForwardAuditState
 import dev.ian.noticlaw.forward.ForwardCoordinator
 import dev.ian.noticlaw.forward.ForwardPlan
@@ -51,10 +53,15 @@ class ForwardSinkPlugin(
         val plan = pendingPlans.remove(context.auditId)
             ?: return SinkOutcome(detail = "No matching forward plan", applied = false)
         return try {
-            forwardCoordinator.enqueue(plan, context.auditId)
+            val duplicates = forwardCoordinator.enqueue(plan, context.auditId)
+            val recorder = ForwardAuditRecorder(database)
+            duplicates.forEach { target ->
+                recorder.record(context.auditId, target, ForwardStatus.SKIPPED, DUPLICATE_REASON)
+            }
             SinkOutcome(
-                detail = "Queued ${plan.targets.size} target(s)",
-                applied = true
+                detail = "Queued ${plan.targets.size - duplicates.size} target(s)" +
+                    if (duplicates.isEmpty()) "" else ", ${duplicates.size} duplicate(s) skipped",
+                applied = duplicates.size < plan.targets.size
             )
         } catch (failure: Exception) {
             Timber.w(failure, "event=forward_enqueue_failed key=%s", context.notification.key)
@@ -76,6 +83,7 @@ class ForwardSinkPlugin(
 
     companion object {
         const val PLUGIN_ID = "forward_sink"
+        const val DUPLICATE_REASON = "duplicate"
     }
 }
 
@@ -84,7 +92,8 @@ class ForwardSinkPlugin(
  * VocalLab Chinese corpus repository without blocking notification handling.
  */
 class CorpusCollectorSinkPlugin(
-    private val corpusRepository: CorpusRepository
+    private val corpusRepository: CorpusRepository,
+    private val messageSampleRepository: MessageSampleRepository? = null
 ) : ActionSinkPlugin {
     override val metadata: PluginMetadata = PluginMetadata(
         id = PLUGIN_ID,
@@ -104,6 +113,7 @@ class CorpusCollectorSinkPlugin(
             notification = context.notification,
             isMonitoredApp = true
         )
+        messageSampleRepository?.collect(context.notification)
         return SinkOutcome(detail = "Collected locally", applied = true)
     }
 
