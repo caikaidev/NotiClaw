@@ -13,7 +13,12 @@ data class HealthCheckGenerationResult(
 )
 
 interface LiteRtEngine {
+    /** A model is installed; says nothing about whether it is loaded in memory. */
     val isReady: Boolean
+
+    /** The model is loaded, so the next call does not pay the cold engine start. */
+    val isLoaded: Boolean
+        get() = isReady
     val activeBackendName: String?
         get() = null
     val backendFallbackReason: String?
@@ -43,6 +48,12 @@ interface LiteRtEngine {
      * the next [generate] call rather than touching the live engine here.
      */
     fun markInferenceTimedOut() {}
+
+    /**
+     * Loads the model ahead of the first notification. Returns true once the engine
+     * is loaded. Safe to call repeatedly; a loaded engine is reused.
+     */
+    suspend fun warmUp(): Boolean = isLoaded
 
     /** Releases the loaded model and native resources, e.g. under memory pressure. */
     suspend fun release() {}

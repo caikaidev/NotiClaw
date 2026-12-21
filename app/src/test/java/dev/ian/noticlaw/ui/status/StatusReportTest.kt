@@ -1,6 +1,7 @@
 package dev.ian.noticlaw.ui.status
 
 import dev.ian.noticlaw.forward.ForwardQueueCounts
+import dev.ian.noticlaw.service.ListenerConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,7 +10,7 @@ import org.junit.Test
 class StatusReportTest {
     private val healthy = StatusInputs(
         listenerPermission = true,
-        listenerConnected = true,
+        listenerConnection = ListenerConnection.CONNECTED,
         canPostNotifications = true,
         ignoringBatteryOptimizations = true,
         keepAliveEnabled = true,

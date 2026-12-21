@@ -2,6 +2,7 @@ package dev.ian.noticlaw.ai.local
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.edit
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Conversation
@@ -79,7 +80,62 @@ class AndroidLiteRtEngine(
     }
 
     override val isReady: Boolean
-        get() = modelManager.activeModel() != null
+        get() = modelManager.hasActiveModel()
+
+    override val isLoaded: Boolean
+        get() = engine != null &&
+            !reinitRequested.get() &&
+            _backendStatus.value.phase == ModelBackendPhase.READY
+
+    override suspend fun warmUp(): Boolean = withContext(Dispatchers.Default) {
+        generationMutex.withLock {
+            val model = modelManager.activeModel() ?: return@withLock false
+            if (isLoaded && initializedModelPath == model.file.absolutePath) {
+                return@withLock true
+            }
+            val candidates = backendCandidates(model)
+            var gpuFailure: Exception? = null
+            for (backend in candidates) {
+                _backendStatus.value = ModelBackendStatus(
+                    phase = ModelBackendPhase.INITIALIZING,
+                    activeBackend = backend,
+                    fallbackReason = gpuFailure?.diagnosticMessage()
+                )
+                val startedAt = SystemClock.elapsedRealtime()
+                try {
+                    initializedEngine(model, backend)
+                    _backendStatus.value = ModelBackendStatus(
+                        phase = ModelBackendPhase.READY,
+                        activeBackend = backend,
+                        fallbackReason = gpuFailure?.diagnosticMessage()
+                    )
+                    Timber.i(
+                        "event=model_warm_up_completed backend=%s durationMs=%d",
+                        backend,
+                        SystemClock.elapsedRealtime() - startedAt
+                    )
+                    return@withLock true
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (failure: Exception) {
+                    closeInitializedEngine()
+                    if (backend == ModelExecutionBackend.GPU && candidates.last() != backend) {
+                        gpuFailure = failure
+                        Timber.w(failure, "event=model_warm_up_backend_failed backend=%s fallback=CPU", backend)
+                    } else {
+                        _backendStatus.value = ModelBackendStatus(
+                            phase = ModelBackendPhase.FAILED,
+                            activeBackend = backend,
+                            fallbackReason = gpuFailure?.diagnosticMessage()
+                        )
+                        Timber.w(failure, "event=model_warm_up_failed backend=%s", backend)
+                        return@withLock false
+                    }
+                }
+            }
+            false
+        }
+    }
 
     override val activeBackendName: String?
         get() = _backendStatus.value.activeBackend?.name

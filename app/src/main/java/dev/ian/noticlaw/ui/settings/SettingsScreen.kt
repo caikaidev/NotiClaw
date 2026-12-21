@@ -60,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -137,7 +138,11 @@ fun SettingsScreen(
     val app = context.applicationContext as NotiClawApp
     val initialPage = remember(initialPageKey) { SettingsPage.fromKey(initialPageKey) }
     var page by rememberSaveable { mutableStateOf(initialPage) }
-    var activeModel by remember { mutableStateOf(app.modelManager.activeModel()) }
+    var activeModel by remember { mutableStateOf<LocalModelInfo?>(null) }
+    LaunchedEffect(app) {
+        // Off the main thread: reading the model file metadata must never stall navigation.
+        activeModel = withContext(Dispatchers.IO) { app.modelManager.activeModel() }
+    }
     val ruleSettings by viewModel.ruleSettings.collectAsStateWithLifecycle()
     val remoteAiConfig by viewModel.remoteAiConfig.collectAsStateWithLifecycle()
     val forwardConfig by viewModel.forwardConfig.collectAsStateWithLifecycle()

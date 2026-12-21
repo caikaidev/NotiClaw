@@ -9,14 +9,20 @@ import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.forward.ForwardQueueCounts
 import dev.ian.noticlaw.service.KeepAliveService
+import dev.ian.noticlaw.service.ListenerConnection
 import dev.ian.noticlaw.service.ListenerHealth
+import dev.ian.noticlaw.service.ListenerHealthPolicy
 import dev.ian.noticlaw.ui.onboarding.PermissionStatusReader
 import dev.ian.noticlaw.ui.onboarding.PermissionStep
 import dev.ian.noticlaw.ui.utils.PermissionUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -39,16 +45,25 @@ class StatusViewModel(application: Application) : AndroidViewModel(application) 
     private val snapshot = MutableStateFlow(SystemSnapshot())
     private val retried = MutableStateFlow<Int?>(null)
 
+    /**
+     * Re-evaluates the listener while it is CONNECTING, so the grace period ends on
+     * screen without waiting for another event.
+     */
+    private val listenerConnection: Flow<ListenerConnection> = combine(
+        ListenerHealth.state,
+        clock()
+    ) { health, now -> ListenerHealthPolicy.assess(health, now) }.distinctUntilChanged()
+
     val state: StateFlow<StatusUiState> = combine(
         snapshot,
-        ListenerHealth.state,
+        listenerConnection,
         app.forwardConfigStore.config,
         app.forwardQueueCounts,
         app.reliabilityConfigStore.config
-    ) { system, health, forward, queue, reliability ->
+    ) { system, connection, forward, queue, reliability ->
         val inputs = StatusInputs(
             listenerPermission = system.listenerPermission,
-            listenerConnected = health.connected,
+            listenerConnection = connection,
             canPostNotifications = system.canPostNotifications,
             ignoringBatteryOptimizations = system.ignoringBatteryOptimizations,
             keepAliveEnabled = reliability.keepAliveEnabled,
@@ -70,8 +85,19 @@ class StatusViewModel(application: Application) : AndroidViewModel(application) 
     fun refresh() {
         val context = getApplication<Application>()
         val granted = PermissionStatusReader.granted(context)
+        val listenerPermission = PermissionUtils.isNotificationListenerEnabled(context)
+        // The in-process flag is lost with the process; asking for a rebind either
+        // brings back a binding the OEM dropped or is a no-op for a live one.
+        if (ListenerHealthPolicy.shouldAutoRebind(
+                ListenerHealth.state.value,
+                listenerPermission,
+                System.currentTimeMillis()
+            )
+        ) {
+            ListenerHealth.requestRebind(context)
+        }
         snapshot.value = SystemSnapshot(
-            listenerPermission = PermissionUtils.isNotificationListenerEnabled(context),
+            listenerPermission = listenerPermission,
             canPostNotifications = PermissionStep.POST_NOTIFICATIONS in granted,
             ignoringBatteryOptimizations = PermissionStep.BATTERY_OPTIMIZATION in granted,
             smsPermissionGranted = BuildConfig.SMS_BROADCAST_ENABLED && listOf(
@@ -91,7 +117,14 @@ class StatusViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun reconnectListener() {
-        ListenerHealth.requestRebind(getApplication())
+        ListenerHealth.forceRebind(getApplication())
+    }
+
+    private fun clock(): Flow<Long> = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(CLOCK_TICK_MILLIS)
+        }
     }
 
     fun retryQueueNow() {
@@ -101,5 +134,9 @@ class StatusViewModel(application: Application) : AndroidViewModel(application) 
             app.forwardScheduler.recoverNow()
             retried.value = items.size
         }
+    }
+
+    private companion object {
+        const val CLOCK_TICK_MILLIS = 2_000L
     }
 }

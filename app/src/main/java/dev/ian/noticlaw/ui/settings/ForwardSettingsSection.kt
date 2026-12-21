@@ -139,6 +139,36 @@ fun ForwardSettingsSection(
         excludeKeywords = ChargeRules.parseList(chargeExcludes),
         merchants = ChargeRules.parseList(chargeMerchants)
     )
+    val draftConfig = config.copy(
+        rule = draftRule,
+        charge = draftCharge,
+        bark = BarkConfig(barkServer, barkKey),
+        webhook = WebhookConfig(webhookUrl),
+        telegram = TelegramConfig(telegramToken, telegramChat)
+    )
+    val testRunning = testState is ForwardTestState.Running
+    val testActions = ForwardTargetType.entries.associateWith { type ->
+        forwardTestAction(
+            saved = config,
+            draft = draftConfig,
+            type = type,
+            draftValid = canSave,
+            testRunning = testRunning
+        )
+    }
+    val saveAndTest: (ForwardTargetType) -> Unit = { type ->
+        when (testActions.getValue(type)) {
+            ForwardTestAction.UNAVAILABLE -> Unit
+            ForwardTestAction.TEST -> onTest(type)
+            ForwardTestAction.SAVE_THEN_TEST -> {
+                val saved = onSave(draftConfig)
+                savedMessage = resources.getString(
+                    if (saved) R.string.forward_saved else R.string.forward_save_failed
+                )
+                if (saved) onTest(type)
+            }
+        }
+    }
 
     SectionCard {
         SwitchRow(
@@ -229,10 +259,9 @@ fun ForwardSettingsSection(
                     label = stringResource(R.string.forward_target_bark),
                     selected = ForwardTargetType.BARK in targets,
                     onSelectedChange = { targets = targets.toggle(ForwardTargetType.BARK, it) },
-                    testState = testState,
                     targetType = ForwardTargetType.BARK,
-                    testEnabled = config.isConfigured(ForwardTargetType.BARK),
-                    onTest = onTest
+                    testAction = testActions.getValue(ForwardTargetType.BARK),
+                    onTest = saveAndTest
                 )
                 ExpandableSection(visible = ForwardTargetType.BARK in targets) {
                     OutlinedTextField(
@@ -261,10 +290,9 @@ fun ForwardSettingsSection(
                     label = stringResource(R.string.forward_target_webhook),
                     selected = ForwardTargetType.WEBHOOK in targets,
                     onSelectedChange = { targets = targets.toggle(ForwardTargetType.WEBHOOK, it) },
-                    testState = testState,
                     targetType = ForwardTargetType.WEBHOOK,
-                    testEnabled = config.isConfigured(ForwardTargetType.WEBHOOK),
-                    onTest = onTest
+                    testAction = testActions.getValue(ForwardTargetType.WEBHOOK),
+                    onTest = saveAndTest
                 )
                 ExpandableSection(visible = ForwardTargetType.WEBHOOK in targets) {
                     OutlinedTextField(
@@ -286,10 +314,9 @@ fun ForwardSettingsSection(
                     label = stringResource(R.string.forward_target_telegram),
                     selected = ForwardTargetType.TELEGRAM in targets,
                     onSelectedChange = { targets = targets.toggle(ForwardTargetType.TELEGRAM, it) },
-                    testState = testState,
                     targetType = ForwardTargetType.TELEGRAM,
-                    testEnabled = config.isConfigured(ForwardTargetType.TELEGRAM),
-                    onTest = onTest
+                    testAction = testActions.getValue(ForwardTargetType.TELEGRAM),
+                    onTest = saveAndTest
                 )
                 ExpandableSection(visible = ForwardTargetType.TELEGRAM in targets) {
                     OutlinedTextField(
@@ -306,6 +333,16 @@ fun ForwardSettingsSection(
                         label = { Text(stringResource(R.string.forward_telegram_chat_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (testActions.any { (type, action) ->
+                        type in targets && action == ForwardTestAction.SAVE_THEN_TEST
+                    }
+                ) {
+                    HintText(
+                        text = stringResource(R.string.forward_test_saves_first),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("forward_test_saves_first_hint")
                     )
                 }
                 when (testState) {
@@ -471,15 +508,7 @@ fun ForwardSettingsSection(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        val saved = onSave(
-                            config.copy(
-                                rule = draftRule,
-                                charge = draftCharge,
-                                bark = BarkConfig(barkServer, barkKey),
-                                webhook = WebhookConfig(webhookUrl),
-                                telegram = TelegramConfig(telegramToken, telegramChat)
-                            )
-                        )
+                        val saved = onSave(draftConfig)
                         savedMessage = resources.getString(
                             if (saved) R.string.forward_saved else R.string.forward_save_failed
                         )
@@ -528,9 +557,8 @@ private fun ForwardTargetEditor(
     label: String,
     selected: Boolean,
     onSelectedChange: (Boolean) -> Unit,
-    testState: ForwardTestState,
     targetType: ForwardTargetType,
-    testEnabled: Boolean,
+    testAction: ForwardTestAction,
     onTest: (ForwardTargetType) -> Unit
 ) {
     Row(
@@ -546,9 +574,18 @@ private fun ForwardTargetEditor(
         if (selected) {
             TextButton(
                 onClick = { onTest(targetType) },
-                enabled = testEnabled && testState !is ForwardTestState.Running
+                enabled = testAction != ForwardTestAction.UNAVAILABLE,
+                modifier = Modifier.testTag("forward_test_${targetType.name.lowercase()}")
             ) {
-                Text(stringResource(R.string.forward_test_push))
+                Text(
+                    stringResource(
+                        if (testAction == ForwardTestAction.SAVE_THEN_TEST) {
+                            R.string.forward_save_and_test_push
+                        } else {
+                            R.string.forward_test_push
+                        }
+                    )
+                )
             }
         }
     }

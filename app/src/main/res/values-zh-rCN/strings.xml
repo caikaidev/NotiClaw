@@ -110,8 +110,10 @@
     <string name="forward_telegram_token_label">Telegram 机器人 Token</string>
     <string name="forward_telegram_chat_label">Telegram 会话 ID</string>
     <string name="forward_https_required">必须以 https:// 开头</string>
-    <string name="forward_secret_storage_hint">凭据加密保存在本机。发送测试推送前请先保存。</string>
+    <string name="forward_secret_storage_hint">凭据加密保存在本机。点击「测试」时会自动保存未保存的修改。</string>
     <string name="forward_test_push">测试</string>
+    <string name="forward_save_and_test_push">保存并测试</string>
+    <string name="forward_test_saves_first">当前有未保存的修改，点击「保存并测试」会先保存本页设置，再发送测试推送。</string>
     <string name="forward_testing">正在发送测试推送…</string>
     <string name="forward_test_success">%1$s 测试推送已送达。</string>
     <string name="forward_test_failed">%1$s 测试推送失败：%2$s</string>
@@ -436,6 +438,7 @@
     <string name="status_level_ok">正常</string>
     <string name="status_level_optional">可选</string>
     <string name="status_level_manual">需手动确认</string>
+    <string name="status_level_checking">正在连接…</string>
     <string name="status_level_warning">需要处理</string>
     <string name="status_level_error">无法工作</string>
     <string name="status_notification_access_title">通知使用权</string>

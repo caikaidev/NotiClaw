@@ -48,11 +48,12 @@ class KeepAliveService : Service() {
             current ?: buildNotification(
                 ForwardQueueCounts(),
                 forwarding = app.forwardConfigStore.config.value.egressAllowed,
-                listenerConnected = ListenerHealth.state.value.connected ||
-                    PermissionUtils.isNotificationListenerEnabled(this)
+                listenerConnected = ListenerHealth.assess() != ListenerConnection.DISCONNECTED ||
+                    !PermissionUtils.isNotificationListenerEnabled(this)
             )
         )
         if (watchJob?.isActive != true) watchJob = scope.launch { watch() }
+        app.warmUpLocalModel(reason = "keep_alive")
         return START_STICKY
     }
 
@@ -64,7 +65,9 @@ class KeepAliveService : Service() {
                 app.forwardConfigStore.config,
                 ListenerHealth.state
             ) { counts, config, health ->
-                Triple(counts, config.egressAllowed, health.connected)
+                val connected = ListenerHealthPolicy.assess(health, System.currentTimeMillis()) !=
+                    ListenerConnection.DISCONNECTED
+                Triple(counts, config.egressAllowed, connected)
             }.distinctUntilChanged().collect { (counts, forwarding, connected) ->
                 val manager = getSystemService(NotificationManager::class.java)
                 val notification = buildNotification(counts, forwarding, connected)
@@ -75,8 +78,15 @@ class KeepAliveService : Service() {
         while (scope.isActive) {
             // Waits first so a listener that is still binding after process start is not disturbed.
             delay(WATCHDOG_INTERVAL_MILLIS)
-            if (PermissionUtils.isNotificationListenerEnabled(this) && !ListenerHealth.state.value.connected) {
-                ListenerHealth.requestRebind(this)
+            val health = ListenerHealth.state.value
+            if (PermissionUtils.isNotificationListenerEnabled(this) && !health.connected) {
+                // A plain rebind is a no-op when the system still holds a dead binding,
+                // so escalate if the previous watchdog round did not bring it back.
+                if (health.rebindRequests > 0) {
+                    ListenerHealth.forceRebind(this)
+                } else {
+                    ListenerHealth.requestRebind(this)
+                }
             }
         }
     }

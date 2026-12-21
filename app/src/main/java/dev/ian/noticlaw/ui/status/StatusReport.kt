@@ -1,6 +1,7 @@
 package dev.ian.noticlaw.ui.status
 
 import dev.ian.noticlaw.forward.ForwardQueueCounts
+import dev.ian.noticlaw.service.ListenerConnection
 
 enum class StatusLevel {
     OK,
@@ -9,6 +10,9 @@ enum class StatusLevel {
 
     /** Something the app cannot read back; the user confirms it by hand. */
     MANUAL,
+
+    /** Being verified (e.g. the listener is rebinding); not counted as a problem. */
+    CHECKING,
     WARNING,
     ERROR
 }
@@ -33,7 +37,7 @@ enum class StatusCheck {
 
 data class StatusInputs(
     val listenerPermission: Boolean,
-    val listenerConnected: Boolean,
+    val listenerConnection: ListenerConnection,
     val canPostNotifications: Boolean,
     val ignoringBatteryOptimizations: Boolean,
     val keepAliveEnabled: Boolean,
@@ -54,7 +58,11 @@ object StatusReport {
             add(
                 entry(
                     StatusCheck.LISTENER_CONNECTED,
-                    if (inputs.listenerConnected) StatusLevel.OK else StatusLevel.WARNING
+                    when (inputs.listenerConnection) {
+                        ListenerConnection.CONNECTED -> StatusLevel.OK
+                        ListenerConnection.CONNECTING -> StatusLevel.CHECKING
+                        ListenerConnection.DISCONNECTED -> StatusLevel.WARNING
+                    }
                 )
             )
         }
@@ -119,9 +127,10 @@ object StatusReport {
 
     // Stable sort keeps the declared order within one severity.
     private fun StatusLevel.severity(): Int = when (this) {
-        StatusLevel.ERROR -> 4
-        StatusLevel.WARNING -> 3
-        StatusLevel.MANUAL -> 2
+        StatusLevel.ERROR -> 5
+        StatusLevel.WARNING -> 4
+        StatusLevel.MANUAL -> 3
+        StatusLevel.CHECKING -> 2
         StatusLevel.OPTIONAL -> 1
         StatusLevel.OK -> 0
     }

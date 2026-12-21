@@ -122,7 +122,7 @@ fun StatusScreen(
                             StatusCheck.NOTIFICATION_ACCESS -> ActionButton(R.string.status_action_open_settings) {
                                 open(SystemSettings.intentsFor(context, PermissionStep.NOTIFICATION_ACCESS))
                             }
-                            StatusCheck.LISTENER_CONNECTED -> if (entry.level != StatusLevel.OK) {
+                            StatusCheck.LISTENER_CONNECTED -> if (entry.level == StatusLevel.WARNING) {
                                 ActionButton(R.string.status_action_reconnect) { viewModel.reconnectListener() }
                                 ActionButton(R.string.status_action_open_settings, primary = false) {
                                     open(SystemSettings.intentsFor(context, PermissionStep.NOTIFICATION_ACCESS))
@@ -334,6 +334,7 @@ private fun levelVisual(level: StatusLevel): Pair<ImageVector, Color> = when (le
     StatusLevel.OK -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
     StatusLevel.OPTIONAL -> Icons.Default.Info to MaterialTheme.colorScheme.onSurfaceVariant
     StatusLevel.MANUAL -> Icons.Default.Info to MaterialTheme.colorScheme.tertiary
+    StatusLevel.CHECKING -> Icons.Default.Info to MaterialTheme.colorScheme.onSurfaceVariant
     StatusLevel.WARNING -> Icons.Default.Warning to MaterialTheme.colorScheme.tertiary
     StatusLevel.ERROR -> Icons.Default.Warning to MaterialTheme.colorScheme.error
 }
@@ -342,6 +343,7 @@ private fun levelLabel(level: StatusLevel): Int = when (level) {
     StatusLevel.OK -> R.string.status_level_ok
     StatusLevel.OPTIONAL -> R.string.status_level_optional
     StatusLevel.MANUAL -> R.string.status_level_manual
+    StatusLevel.CHECKING -> R.string.status_level_checking
     StatusLevel.WARNING -> R.string.status_level_warning
     StatusLevel.ERROR -> R.string.status_level_error
 }

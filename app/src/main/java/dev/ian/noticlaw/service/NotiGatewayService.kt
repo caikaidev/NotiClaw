@@ -41,6 +41,7 @@ class NotiGatewayService : NotificationListenerService() {
         super.onListenerConnected()
         ListenerHealth.onConnected()
         Timber.i("event=listener_connected")
+        (application as NotiClawApp).warmUpLocalModel(reason = "listener_connected")
     }
 
     override fun onListenerDisconnected() {

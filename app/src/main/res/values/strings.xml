@@ -110,8 +110,10 @@
     <string name="forward_telegram_token_label">Telegram bot token</string>
     <string name="forward_telegram_chat_label">Telegram chat ID</string>
     <string name="forward_https_required">Must start with https://</string>
-    <string name="forward_secret_storage_hint">Credentials are stored encrypted on this device. Save before sending a test push.</string>
+    <string name="forward_secret_storage_hint">Credentials are stored encrypted on this device. Unsaved changes are saved automatically when you tap Test.</string>
     <string name="forward_test_push">Test</string>
+    <string name="forward_save_and_test_push">Save &amp; test</string>
+    <string name="forward_test_saves_first">You have unsaved changes. Tapping “Save &amp; test” saves this page, then sends a test push.</string>
     <string name="forward_testing">Sending test push…</string>
     <string name="forward_test_success">%1$s test push delivered.</string>
     <string name="forward_test_failed">%1$s test push failed: %2$s</string>
@@ -437,6 +439,7 @@
     <string name="status_level_ok">OK</string>
     <string name="status_level_optional">Optional</string>
     <string name="status_level_manual">Check by hand</string>
+    <string name="status_level_checking">Connecting…</string>
     <string name="status_level_warning">Needs attention</string>
     <string name="status_level_error">Not working</string>
     <string name="status_notification_access_title">Notification access</string>
