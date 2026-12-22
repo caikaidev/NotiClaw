@@ -16,7 +16,7 @@ class ForwardTargetTest {
         assertEquals("https://bark.example.com/push", request.url)
         val json = JSONObject(request.body)
         assertEquals("KEY", json.getString("device_key"))
-        assertEquals("10086 (SIM 2)", json.getString("title"))
+        assertEquals("[Messages SIM 2] 10086", json.getString("title"))
         assertEquals("Your code is 123456", json.getString("body"))
     }
 
@@ -38,7 +38,7 @@ class ForwardTargetTest {
         assertEquals("https://api.telegram.org/bot123:abc/sendMessage", request.url)
         val json = JSONObject(request.body)
         assertEquals("-42", json.getString("chat_id"))
-        assertEquals("10086 (SIM 2)\nYour code is 123456", json.getString("text"))
+        assertEquals("[Messages SIM 2] 10086\nYour code is 123456", json.getString("text"))
     }
 
     private val chargeMessage = forwardMessage(body = "【美团】骑行卡自动续费，扣款9.90元", sender = "106900000000")
@@ -47,7 +47,7 @@ class ForwardTargetTest {
     @Test
     fun barkChargeLeadsWithAmountAndBreaksThroughFocus() {
         val json = JSONObject(BarkTarget("https://b", "K").buildRequest(chargeMessage).body)
-        assertEquals("【自动续费 ¥9.90 · 美团单车】106900000000", json.getString("title"))
+        assertEquals("【自动续费 ¥9.90 · 美团单车】[Messages] 106900000000", json.getString("title"))
         assertEquals("timeSensitive", json.getString("level"))
         assertEquals("NotiClaw-扣费", json.getString("group"))
     }

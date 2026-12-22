@@ -143,6 +143,11 @@ first activation shows a risk disclosure.
   once. Results are recorded per target in the audit log.
 - Duplicates are suppressed per target, including the same SMS seen through
   both the notification and the `SMS_RECEIVED` paths and truncated copies of it.
+- Bark and Telegram use the same layout: a title line `[source] original title`
+  and the original text unchanged below it. The source is the app name (package
+  name when missing), or `短信 SIM n` for SMS. When the sender differs from the
+  title, as in group chats, it follows the title: `[微信] 家人群 · 张三`.
+  Webhook payloads keep the raw `title`, `sender`, `app`, and `body` fields.
 - **Charge alerts:** SMS and notifications that look like debits, auto-renewals,
   auto-payments, upcoming charges, or failed charges (for example bike-share
   passes, bank debits, and subscription renewals) are forwarded at high priority
