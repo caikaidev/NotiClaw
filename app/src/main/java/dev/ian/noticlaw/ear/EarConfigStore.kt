@@ -61,6 +61,7 @@ class EarConfigStore(context: Context) {
         preferences.edit {
             putBoolean(KEY_ENABLED, config.enabled)
             putString(KEY_PLAYBACK_MODE, config.playbackMode.name)
+            putBoolean(KEY_LEARNING_MODE_ENABLED, config.learningModeEnabled)
             putString(KEY_TTS_ENGINE, config.ttsEngine.name)
             putInt(KEY_TTS_LIGHT_SPEAKER, config.ttsLightSpeakerId)
             putInt(KEY_TTS_FLAGSHIP_SPEAKER, config.ttsFlagshipSpeakerId)
@@ -71,7 +72,16 @@ class EarConfigStore(context: Context) {
             putBoolean(KEY_ANNOUNCE_HIDDEN_CONTENT, config.announceHiddenContent)
             putBoolean(KEY_MASK_CHARGE_AMOUNTS, config.maskChargeAmounts)
             putBoolean(KEY_ALLOW_REMOTE_TRANSLATION, config.allowRemoteTranslation)
+            putBoolean(KEY_ALLOW_CLOUD_PRIVATE_CHATS, config.allowCloudPrivateChats)
             putFloat(KEY_SPEECH_RATE, config.speechRate)
+            putFloat(KEY_SLOW_SPEECH_RATE, config.slowSpeechRate)
+            putInt(KEY_NORMAL_REPEAT_COUNT, config.normalRepeatCount)
+            putInt(KEY_SLOW_REPEAT_COUNT, config.slowRepeatCount)
+            putBoolean(KEY_REPEAT_KEY_PHRASES, config.repeatKeyPhrases)
+            putInt(KEY_KEY_PHRASE_REPEAT_COUNT, config.keyPhraseRepeatCount)
+            putLong(KEY_PAUSE_BETWEEN_PASSES_MS, config.pauseBetweenPassesMillis)
+            putInt(KEY_DAILY_QUOTA_LIMIT, config.dailyQuotaLimit)
+            putBoolean(KEY_TEMPLATE_FAMILIARITY_DECAY, config.templateFamiliarityDecayEnabled)
             putStringSet(KEY_TRUSTED_BT_DEVICES, config.trustedBluetoothDevices)
             putInt(KEY_MAX_PER_MINUTE, config.maxPerMinute)
         }
@@ -97,6 +107,7 @@ class EarConfigStore(context: Context) {
             EarBriefingConfig(
                 enabled = preferences.getBoolean(KEY_ENABLED, false),
                 playbackMode = mode,
+                learningModeEnabled = preferences.getBoolean(KEY_LEARNING_MODE_ENABLED, true),
                 ttsEngine = engine,
                 ttsLightSpeakerId = preferences.getInt(
                     KEY_TTS_LIGHT_SPEAKER,
@@ -113,7 +124,34 @@ class EarConfigStore(context: Context) {
                 announceHiddenContent = preferences.getBoolean(KEY_ANNOUNCE_HIDDEN_CONTENT, true),
                 maskChargeAmounts = preferences.getBoolean(KEY_MASK_CHARGE_AMOUNTS, false),
                 allowRemoteTranslation = preferences.getBoolean(KEY_ALLOW_REMOTE_TRANSLATION, false),
+                allowCloudPrivateChats = preferences.getBoolean(KEY_ALLOW_CLOUD_PRIVATE_CHATS, false),
                 speechRate = preferences.getFloat(KEY_SPEECH_RATE, EarBriefingConfig.DEFAULT_SPEECH_RATE),
+                slowSpeechRate = preferences.getFloat(KEY_SLOW_SPEECH_RATE, EarBriefingConfig.DEFAULT_SLOW_SPEECH_RATE),
+                normalRepeatCount = preferences.getInt(
+                    KEY_NORMAL_REPEAT_COUNT,
+                    EarBriefingConfig.DEFAULT_NORMAL_REPEAT_COUNT
+                ),
+                slowRepeatCount = preferences.getInt(
+                    KEY_SLOW_REPEAT_COUNT,
+                    EarBriefingConfig.DEFAULT_SLOW_REPEAT_COUNT
+                ),
+                repeatKeyPhrases = preferences.getBoolean(KEY_REPEAT_KEY_PHRASES, true),
+                keyPhraseRepeatCount = preferences.getInt(
+                    KEY_KEY_PHRASE_REPEAT_COUNT,
+                    EarBriefingConfig.DEFAULT_KEY_PHRASE_REPEAT_COUNT
+                ),
+                pauseBetweenPassesMillis = preferences.getLong(
+                    KEY_PAUSE_BETWEEN_PASSES_MS,
+                    EarBriefingConfig.DEFAULT_PAUSE_MILLIS
+                ),
+                dailyQuotaLimit = preferences.getInt(
+                    KEY_DAILY_QUOTA_LIMIT,
+                    EarBriefingConfig.DEFAULT_DAILY_QUOTA_LIMIT
+                ),
+                templateFamiliarityDecayEnabled = preferences.getBoolean(
+                    KEY_TEMPLATE_FAMILIARITY_DECAY,
+                    true
+                ),
                 trustedBluetoothDevices = trusted,
                 maxPerMinute = preferences.getInt(KEY_MAX_PER_MINUTE, EarBriefingConfig.DEFAULT_MAX_PER_MINUTE)
             )
@@ -127,6 +165,21 @@ class EarConfigStore(context: Context) {
             EarBriefingConfig.MIN_SPEECH_RATE,
             EarBriefingConfig.MAX_SPEECH_RATE
         ),
+        slowSpeechRate = config.slowSpeechRate.coerceIn(
+            EarBriefingConfig.MIN_SLOW_SPEECH_RATE,
+            EarBriefingConfig.MAX_SLOW_SPEECH_RATE
+        ),
+        normalRepeatCount = config.normalRepeatCount.coerceIn(0, EarBriefingConfig.MAX_REPEAT_COUNT),
+        slowRepeatCount = config.slowRepeatCount.coerceIn(0, EarBriefingConfig.MAX_REPEAT_COUNT),
+        keyPhraseRepeatCount = config.keyPhraseRepeatCount.coerceIn(
+            0,
+            EarBriefingConfig.MAX_KEY_PHRASE_REPEAT_COUNT
+        ),
+        pauseBetweenPassesMillis = config.pauseBetweenPassesMillis.coerceIn(
+            EarBriefingConfig.MIN_PAUSE_MILLIS,
+            EarBriefingConfig.MAX_PAUSE_MILLIS
+        ),
+        dailyQuotaLimit = config.dailyQuotaLimit.coerceIn(0, EarBriefingConfig.MAX_DAILY_QUOTA_LIMIT),
         maxPerMinute = config.maxPerMinute.coerceIn(1, 20),
         trustedBluetoothDevices = config.trustedBluetoothDevices
             .map(ConnectedHeadphone::normalizeDeviceName)
@@ -138,6 +191,7 @@ class EarConfigStore(context: Context) {
         const val PREFERENCES_NAME = "ear_briefing_config"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PLAYBACK_MODE = "playback_mode"
+        private const val KEY_LEARNING_MODE_ENABLED = "learning_mode_enabled"
         private const val KEY_TTS_ENGINE = "tts_engine"
         private const val KEY_TTS_LIGHT_SPEAKER = "tts_light_speaker"
         private const val KEY_TTS_FLAGSHIP_SPEAKER = "tts_flagship_speaker"
@@ -148,7 +202,16 @@ class EarConfigStore(context: Context) {
         private const val KEY_ANNOUNCE_HIDDEN_CONTENT = "announce_hidden_content"
         private const val KEY_MASK_CHARGE_AMOUNTS = "mask_charge_amounts"
         private const val KEY_ALLOW_REMOTE_TRANSLATION = "allow_remote_translation"
+        private const val KEY_ALLOW_CLOUD_PRIVATE_CHATS = "allow_cloud_private_chats"
         private const val KEY_SPEECH_RATE = "speech_rate"
+        private const val KEY_SLOW_SPEECH_RATE = "slow_speech_rate"
+        private const val KEY_NORMAL_REPEAT_COUNT = "normal_repeat_count"
+        private const val KEY_SLOW_REPEAT_COUNT = "slow_repeat_count"
+        private const val KEY_REPEAT_KEY_PHRASES = "repeat_key_phrases"
+        private const val KEY_KEY_PHRASE_REPEAT_COUNT = "key_phrase_repeat_count"
+        private const val KEY_PAUSE_BETWEEN_PASSES_MS = "pause_between_passes_ms"
+        private const val KEY_DAILY_QUOTA_LIMIT = "daily_quota_limit"
+        private const val KEY_TEMPLATE_FAMILIARITY_DECAY = "template_familiarity_decay"
         private const val KEY_TRUSTED_BT_DEVICES = "trusted_bt_devices"
         private const val KEY_MAX_PER_MINUTE = "max_per_minute"
     }

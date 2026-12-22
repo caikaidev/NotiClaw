@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
 import dev.ian.noticlaw.domain.ear.EarLanguageGuard
+import dev.ian.noticlaw.domain.ear.EarLearningScriptBuilder
 import dev.ian.noticlaw.domain.ear.EarPlaybackMode
 import dev.ian.noticlaw.domain.ear.EarTtsCatalog
 import dev.ian.noticlaw.domain.ear.EarTtsEnginePreference
@@ -124,20 +125,15 @@ class CompositeEarSpeechPlayer(
             return systemTtsPlayer.speakBriefing(safeScript, speechRate, verifyStillAllowed)
         }
 
-        val preprocessed = EarTtsTextPreprocessor.preprocess(safeScript.englishSpeech)
-        if (!EarLanguageGuard.isSafeEnglishSpeech(preprocessed)) {
+        val sherpaSegments = buildSherpaSegments(safeScript, speechRate)
+        if (sherpaSegments == null) {
             Timber.w("event=ear_sherpa_blocked_unsafe_preprocessed mode=%s", config.playbackMode)
-            return false
-        }
-        val chunks = EarTtsTextPreprocessor.splitIntoStreamingChunks(preprocessed)
-        if (chunks.isEmpty()) {
-            Timber.w("event=ear_sherpa_empty_after_preprocess")
             return false
         }
 
         val sherpaOutcome = speakWithSherpaLocked(
             resolved = resolved,
-            chunks = chunks,
+            segments = sherpaSegments,
             speakerId = resolved.spec.resolveSpeakerId(config.speakerIdFor(tier)),
             speechRate = speechRate,
             chineseHint = safeScript.chineseHintSpeech,
@@ -194,11 +190,12 @@ class CompositeEarSpeechPlayer(
             )
         }
 
-        val preprocessed = EarTtsTextPreprocessor.preprocess(TEST_SAMPLE_ENGLISH)
-        val chunks = EarTtsTextPreprocessor.splitIntoStreamingChunks(preprocessed)
+        val sampleScript = buildTestSampleScript(config)
+        val sherpaSegments = buildSherpaSegments(sampleScript, speechRate)
+            ?: return TtsTestResult(success = false, errorReason = "empty_test_sample")
         val outcome = speakWithSherpaLocked(
             resolved = resolved,
-            chunks = chunks,
+            segments = sherpaSegments,
             speakerId = resolved.spec.resolveSpeakerId(config.speakerIdFor(tier)),
             speechRate = speechRate,
             chineseHint = null,
@@ -248,9 +245,47 @@ class CompositeEarSpeechPlayer(
         data class EngineFailed(val reason: String) : SherpaSpeakOutcome
     }
 
+    private fun buildTestSampleScript(config: EarBriefingConfig): SpokenBriefingScript =
+        if (config.learningModeEnabled) {
+            EarLearningScriptBuilder.build(
+                englishSpeech = TEST_SAMPLE_LEARNING_ENGLISH,
+                chineseHintSpeech = null,
+                keyPhrases = TEST_SAMPLE_LEARNING_PHRASES,
+                config = config
+            )
+        } else {
+            SpokenBriefingScript(englishSpeech = TEST_SAMPLE_ENGLISH)
+        }
+
+    private fun buildSherpaSegments(
+        script: SpokenBriefingScript,
+        fallbackRate: Float
+    ): List<SherpaSynthSegment>? {
+        val rawSegments = script.effectiveSegments(fallbackRate)
+        val built = mutableListOf<SherpaSynthSegment>()
+        for (segment in rawSegments) {
+            val preprocessed = EarTtsTextPreprocessor.preprocess(segment.text)
+            if (!EarLanguageGuard.isSafeEnglishSpeech(preprocessed)) {
+                return null
+            }
+            val chunks = EarTtsTextPreprocessor.splitIntoStreamingChunks(preprocessed)
+            if (chunks.isEmpty()) continue
+            val clampedSpeed = segment.speedMultiplier.coerceIn(
+                EarBriefingConfig.MIN_SLOW_SPEECH_RATE,
+                EarBriefingConfig.MAX_SPEECH_RATE
+            )
+            built += SherpaSynthSegment(
+                chunks = chunks,
+                speed = clampedSpeed,
+                pauseAfterMillis = segment.pauseAfterMillis.coerceAtLeast(0L)
+            )
+        }
+        return built.takeIf { it.isNotEmpty() }
+    }
+
     private suspend fun speakWithSherpaLocked(
         resolved: ResolvedTtsModel,
-        chunks: List<String>,
+        segments: List<SherpaSynthSegment>,
         speakerId: Int,
         speechRate: Float,
         chineseHint: String?,
@@ -279,11 +314,10 @@ class CompositeEarSpeechPlayer(
                 EarBriefingConfig.MAX_SPEECH_RATE
             )
 
-            val metrics = sherpaEngine.synthesizeChunksStreaming(
+            val metrics = sherpaEngine.synthesizeSegmentsStreaming(
                 resolved = resolved,
-                chunks = chunks,
+                segments = segments,
                 speakerId = speakerId,
-                speed = rate,
                 shouldContinue = { speakingFlag.get() && verifyStillAllowed() },
                 onSessionReady = { sampleRate ->
                     sessionStarted = pcmPlayer.beginSession(
@@ -481,9 +515,12 @@ class CompositeEarSpeechPlayer(
 
     companion object {
         private const val BILINGUAL_GAP_MILLIS = 350L
-        private const val WAKE_LOCK_TIMEOUT_MILLIS = 20_000L
+        private const val WAKE_LOCK_TIMEOUT_MILLIS = 45_000L
         private const val WAKE_LOCK_TAG = "NotiClaw:EarBriefingSherpa"
         const val TEST_SAMPLE_ENGLISH =
             "NotiClaw ear briefing is ready. Charge alert: ¥25.50 at Meituan Bike at 7:30 PM."
+        const val TEST_SAMPLE_LEARNING_ENGLISH =
+            "Your package is ready to pick up at the front gate."
+        val TEST_SAMPLE_LEARNING_PHRASES = listOf("ready to", "pick up", "front gate")
     }
 }

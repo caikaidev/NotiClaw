@@ -6,8 +6,25 @@ import dev.ian.noticlaw.domain.message.ChargeKind
 
 data class SpokenBriefingScript(
     val englishSpeech: String,
-    val chineseHintSpeech: String? = null
-)
+    val chineseHintSpeech: String? = null,
+    val keyPhrases: List<String> = emptyList(),
+    val segments: List<SpeechSegment> = emptyList(),
+    val isLearningMode: Boolean = false
+) {
+    fun effectiveSegments(defaultRate: Float): List<SpeechSegment> =
+        if (segments.isNotEmpty()) {
+            segments
+        } else {
+            listOf(
+                SpeechSegment(
+                    text = englishSpeech,
+                    speedMultiplier = defaultRate,
+                    pauseAfterMillis = 0L,
+                    kind = SpeechSegmentKind.NORMAL
+                )
+            )
+        }
+}
 
 /**
  * Deterministic L0 formatter for English passthrough, charge alerts, burst summaries,
@@ -181,6 +198,71 @@ object EarTemplateFormatter {
             else ->
                 "Multiple new messages received."
         }
+    }
+
+    /**
+     * Topic-aware A2-B1 English learning template used when cloud/local AI rewriting is
+     * unavailable or skipped for sensitive classes. Guarantees natural everyday English
+     * and never stays silent or leaks Chinese.
+     */
+    fun formatLearningFallback(candidate: EarBriefingCandidate): LearningRewriteOutput {
+        val app = spokenAppLabel(candidate.packageName, candidate.appName)
+        val combined = listOfNotNull(
+            candidate.sanitizedTitle,
+            candidate.sanitizedText,
+            candidate.sanitizedContext
+        ).joinToString(" ")
+
+        val topicTemplate: Pair<String, List<String>>? = when {
+            combined.contains("快递柜") || combined.contains("菜鸟驿站") || combined.contains("丰巢") ->
+                "Your package is ready to pick up at the locker." to listOf("ready to", "pick up")
+            combined.contains("快递") || combined.contains("包裹") || combined.contains("派送") ->
+                "Your package update is here. Please check your phone." to listOf("package update", "check your phone")
+            combined.contains("外卖") || combined.contains("骑手") ->
+                "Your food delivery is on the way. Please get ready." to listOf("food delivery", "on the way")
+            combined.contains("会议") || combined.contains("评审") ->
+                (if (app != null) "You have a meeting update on $app. Please check the time." else "You have a meeting update. Please check the time.") to
+                    listOf("meeting update", "check the time")
+            combined.contains("航班") || combined.contains("机票") ->
+                "There is an update about your flight. Please check your phone." to listOf("flight update", "check your phone")
+            combined.contains("高铁") || combined.contains("火车") || combined.contains("车票") ->
+                "There is an update about your train trip. Please check the time." to listOf("train trip", "check the time")
+            combined.contains("打车") || combined.contains("司机") ->
+                "Your ride is almost here. Please get ready." to listOf("almost here", "get ready")
+            combined.contains("暴雨") || combined.contains("台风") || combined.contains("天气") ->
+                "There is a weather alert today. Please stay safe." to listOf("weather alert", "stay safe")
+            combined.contains("日程") || combined.contains("提醒") || combined.contains("预约") ->
+                "You have a reminder coming up soon. Please check your schedule." to listOf("coming up soon", "check your schedule")
+            combined.contains("退款") || combined.contains("订单") ->
+                "There is an update on your order. Please check your phone." to listOf("order update", "check your phone")
+            combined.contains("账单") || combined.contains("还款") || combined.contains("扣款") || combined.contains("扣费") ->
+                "You have a new payment notice. Please check your phone." to listOf("payment notice", "check your phone")
+            combined.contains("挂号") || combined.contains("体检") ->
+                "You have a medical appointment reminder. Please check the time." to listOf("appointment reminder", "check the time")
+            else -> null
+        }
+
+        if (topicTemplate != null) {
+            return LearningRewriteOutput(
+                sentence = topicTemplate.first,
+                keyPhrases = topicTemplate.second
+            )
+        }
+
+        val importance = if (candidate.priority == dev.ian.noticlaw.domain.analyzer.Priority.HIGH) {
+            "an important message"
+        } else {
+            "a new message"
+        }
+        val source = buildSourcePhrase(candidate.packageName, candidate.appName, candidate.sender)
+        val sentence = when {
+            source != null -> "You have $importance from $source. Please check your phone."
+            else -> "You have $importance. Please check your phone."
+        }
+        return LearningRewriteOutput(
+            sentence = ensureTerminalPunctuation(clampWords(sentence, MAX_LEARNING_SPOKEN_WORDS)),
+            keyPhrases = listOf("check your phone")
+        )
     }
 
     /**
@@ -405,6 +487,7 @@ object EarTemplateFormatter {
     }
 
     const val MAX_SPOKEN_WORDS = 25
+    const val MAX_LEARNING_SPOKEN_WORDS = 34
     private const val MAX_FALLBACK_KEYPOINT_WORDS = 12
     private const val MAX_ZH_HINT_CHARS = 24
 }

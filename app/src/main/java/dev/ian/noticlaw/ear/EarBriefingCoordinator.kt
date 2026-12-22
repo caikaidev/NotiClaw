@@ -8,7 +8,11 @@ import dev.ian.noticlaw.domain.ear.EarBriefingConfig
 import dev.ian.noticlaw.domain.ear.EarBriefingFilter
 import dev.ian.noticlaw.domain.ear.EarEnqueueResult
 import dev.ian.noticlaw.domain.ear.EarFilterOutcome
+import dev.ian.noticlaw.domain.ear.EarKeyPhraseExtractor
 import dev.ian.noticlaw.domain.ear.EarLanguageGuard
+import dev.ian.noticlaw.domain.ear.EarLearningQuotaDecision
+import dev.ian.noticlaw.domain.ear.EarLearningQuotaPolicy
+import dev.ian.noticlaw.domain.ear.EarLearningScriptBuilder
 import dev.ian.noticlaw.domain.ear.EarPlaybackQueue
 import dev.ian.noticlaw.domain.ear.EarQueuedItem
 import dev.ian.noticlaw.domain.ear.EarTemplateFormatter
@@ -36,9 +40,26 @@ sealed interface EarSubmitResult {
 }
 
 /**
- * Orchestrates the non-blocking Ear Briefing pipeline:
- * trigger guard -> content filter/PII redaction -> rate-limited TTL queue ->
- * tiered translation -> fail-closed route & audio-env re-check -> offline TTS playback.
+ * Callback invoked after a learning broadcast is actually spoken through headphones,
+ * depositing the heard sentence into the local review corpus with source & date metadata.
+ */
+fun interface EarSpokenCorpusRecorder {
+    suspend fun recordSpoken(
+        sourceText: String,
+        englishSentence: String,
+        keyPhrases: List<String>,
+        sourcePackage: String,
+        sourceAppName: String?,
+        learningSource: String,
+        spokenAtMillis: Long
+    )
+}
+
+/**
+ * Orchestrates the non-blocking Ear Learning Broadcast pipeline:
+ * trigger guard -> content filter/PII redaction -> daily curated quota & template decay ->
+ * rate-limited TTL queue -> redacted cloud/local A2-B1 rewrite or template ->
+ * fail-closed route & audio-env re-check -> multi-pass offline TTS playback -> corpus deposition.
  */
 class EarBriefingCoordinator(
     private val context: Context,
@@ -51,7 +72,9 @@ class EarBriefingCoordinator(
     private val ttsPlayer: EarSpeechPlayer,
     private val chargeRulesProvider: () -> ChargeRules,
     private val onPluginEnabledSync: (Boolean) -> Unit = {},
-    private val queue: EarPlaybackQueue = EarPlaybackQueue()
+    private val queue: EarPlaybackQueue = EarPlaybackQueue(),
+    private val budgetTracker: EarLearningBudgetTracker = InMemoryEarLearningBudgetTracker(),
+    private val spokenCorpusRecorder: EarSpokenCorpusRecorder? = null
 ) {
     private val drainMutex = Mutex()
     private var drainJob: Job? = null
@@ -141,6 +164,28 @@ class EarBriefingCoordinator(
                 "priority=${candidate.priority} hidden=${candidate.contentHidden} " +
                 "truncated=${candidate.truncation.isTruncated} charge=${candidate.chargeAlert != null}"
         )
+
+        val quotaDecision = budgetTracker.evaluate(candidate, config)
+        if (quotaDecision is EarLearningQuotaDecision.Skip) {
+            EarPipelineTrace.record(
+                stage = EarStage.QUOTA,
+                outcome = EarStageOutcome.SKIP,
+                key = key,
+                reason = quotaDecision.reason.name,
+                detail = "template=${quotaDecision.templateClass.name.lowercase()} " +
+                    "spokenToday=${quotaDecision.updatedState.spokenCountToday}/${config.dailyQuotaLimit}"
+            )
+            return EarSubmitResult.Skipped(quotaDecision.reason.name.lowercase())
+        } else if (quotaDecision is EarLearningQuotaDecision.Allow) {
+            EarPipelineTrace.record(
+                stage = EarStage.QUOTA,
+                outcome = EarStageOutcome.PASS,
+                key = key,
+                reason = if (quotaDecision.bypassedQuotaAsImportant) "important_over_quota" else "within_quota",
+                detail = "template=${quotaDecision.templateClass.name.lowercase()}"
+            )
+        }
+
         return when (val enqueued = queue.enqueue(candidate, maxPerMinute = config.maxPerMinute)) {
             is EarEnqueueResult.Dropped -> {
                 EarPipelineTrace.record(EarStage.QUEUE, EarStageOutcome.SKIP, key, enqueued.reason.name)
@@ -253,18 +298,43 @@ class EarBriefingCoordinator(
                     evaluateTrigger(configStore.config.value, verifyRoute = true) is EarTriggerDecision.Allow
                 }
             )
+            val durationMs = SystemClock.elapsedRealtime() - startedAt
             EarPipelineTrace.record(
                 stage = EarStage.PLAYBACK,
                 outcome = if (spoken) EarStageOutcome.PASS else EarStageOutcome.FAIL,
                 key = key,
                 reason = if (spoken) "spoken" else "not_spoken",
-                detail = "source=${planned.sourceName} engine=${speakConfig.ttsEngine} " +
-                    "mode=${speakConfig.playbackMode} durationMs=${SystemClock.elapsedRealtime() - startedAt}"
+                detail = "source=${planned.sourceName} learning=${finalScript.isLearningMode} " +
+                    "passes=${finalScript.effectiveSegments(speakConfig.speechRate).size} " +
+                    "engine=${speakConfig.ttsEngine} mode=${speakConfig.playbackMode} durationMs=$durationMs"
             )
+            if (spoken) {
+                val templateClass = EarLearningQuotaPolicy.classifyTemplate(item.candidate)
+                budgetTracker.recordSpoken(templateClass)
+                if (planned.shouldDepositToReviewCorpus) {
+                    val recorder = spokenCorpusRecorder
+                    if (recorder != null) {
+                        runCatching {
+                            recorder.recordSpoken(
+                                sourceText = item.candidate.sanitizedText,
+                                englishSentence = finalScript.englishSpeech,
+                                keyPhrases = finalScript.keyPhrases,
+                                sourcePackage = item.candidate.packageName,
+                                sourceAppName = item.candidate.appName,
+                                learningSource = planned.sourceName,
+                                spokenAtMillis = System.currentTimeMillis()
+                            )
+                        }.onFailure {
+                            Timber.w(it, "event=ear_learning_corpus_deposit_failed")
+                        }
+                    }
+                }
+            }
         } finally {
             _isSpeaking.value = false
         }
     }
+
     private fun evaluateTrigger(
         config: EarBriefingConfig,
         verifyRoute: Boolean
@@ -289,13 +359,14 @@ class EarBriefingCoordinator(
 
 internal data class PlannedBriefingScript(
     val script: SpokenBriefingScript,
-    val sourceName: String
+    val sourceName: String,
+    val shouldDepositToReviewCorpus: Boolean = true
 )
 
 /**
- * Pure coordination helper that translates a queued item, handles unavailable-translation
- * fallbacks without ever leaking Chinese in English-only mode, re-reads the latest playback
- * mode after async translation, and applies [EarLanguageGuard.enforcePlaybackMode].
+ * Pure coordination helper that translates/rewrites a queued item, handles unavailable-translation
+ * fallbacks without ever leaking Chinese or going silent, builds the multi-pass learning script
+ * (normal -> pause -> slow -> key phrases), and applies [EarLanguageGuard.enforcePlaybackMode].
  */
 internal object EarBriefingScriptPlanner {
 
@@ -306,16 +377,20 @@ internal object EarBriefingScriptPlanner {
     ): PlannedBriefingScript? {
         val initialConfig = latestConfigProvider()
         val englishText: String
+        val keyPhrases: List<String>
         val isDeterministicAlert: Boolean
         val hasBuiltInLeadIn: Boolean
         val sourceName: String
         var suppressChineseHint = item.burstSummaryEnglish != null
+        var depositToCorpus = true
 
         if (item.burstSummaryEnglish != null) {
             englishText = item.burstSummaryEnglish
+            keyPhrases = EarKeyPhraseExtractor.extract(item.burstSummaryEnglish)
             isDeterministicAlert = true
             hasBuiltInLeadIn = true
             sourceName = "L0_BURST_SUMMARY"
+            depositToCorpus = false
             EarPipelineTrace.record(
                 stage = EarStage.TRANSLATE,
                 outcome = EarStageOutcome.PASS,
@@ -335,9 +410,11 @@ internal object EarBriefingScriptPlanner {
             when (outcome) {
                 is EarTranslationOutcome.Translated -> {
                     englishText = outcome.result.englishText
+                    keyPhrases = outcome.result.keyPhrases
                     isDeterministicAlert = outcome.result.isDeterministicAlert
                     hasBuiltInLeadIn = outcome.result.hasBuiltInLeadIn
                     sourceName = outcome.result.source.name
+                    depositToCorpus = outcome.result.source != TranslationSource.L0_HIDDEN_CONTENT_NOTICE
                     val degraded = outcome.result.source == TranslationSource.L0_TRUNCATED_FALLBACK
                     EarPipelineTrace.record(
                         stage = EarStage.TRANSLATE,
@@ -348,24 +425,33 @@ internal object EarBriefingScriptPlanner {
                 }
                 is EarTranslationOutcome.Unavailable -> {
                     // Never go silent and never fall back to the Chinese original: speak a
-                    // deterministic English notice so the listener still learns a message arrived.
-                    englishText = EarTemplateFormatter.formatTranslationUnavailableNotice(
-                        packageName = item.candidate.packageName,
-                        appLabel = item.candidate.appName,
-                        sender = item.candidate.sender,
-                        isHighPriority = item.candidate.priority == Priority.HIGH
-                    )
+                    // deterministic A2-B1 learning template (or unavailable notice in classic mode).
+                    val latest = latestConfigProvider()
+                    if (latest.learningModeEnabled) {
+                        val fallback = EarTemplateFormatter.formatLearningFallback(item.candidate)
+                        englishText = fallback.sentence
+                        keyPhrases = fallback.keyPhrases
+                        sourceName = TranslationSource.L0_LEARNING_TEMPLATE.name
+                    } else {
+                        englishText = EarTemplateFormatter.formatTranslationUnavailableNotice(
+                            packageName = item.candidate.packageName,
+                            appLabel = item.candidate.appName,
+                            sender = item.candidate.sender,
+                            isHighPriority = item.candidate.priority == Priority.HIGH
+                        )
+                        keyPhrases = emptyList()
+                        sourceName = "L0_TRANSLATION_UNAVAILABLE_NOTICE"
+                    }
                     isDeterministicAlert = false
                     hasBuiltInLeadIn = true
                     suppressChineseHint = true
-                    sourceName = "L0_TRANSLATION_UNAVAILABLE_NOTICE"
                     EarPipelineTrace.record(
                         stage = EarStage.TRANSLATE,
                         outcome = EarStageOutcome.FALLBACK,
                         key = item.candidate.notificationKey,
                         reason = outcome.reason.name,
-                        detail = "template=translation_unavailable priority=${item.candidate.priority} " +
-                            "mode=${latestConfigProvider().playbackMode}"
+                        detail = "template=${sourceName.lowercase()} priority=${item.candidate.priority} " +
+                            "mode=${latest.playbackMode}"
                     )
                 }
             }
@@ -373,16 +459,37 @@ internal object EarBriefingScriptPlanner {
 
         // Re-read config after async translation so switching to ENGLISH_ONLY mid-flight takes effect immediately.
         val latestConfig = latestConfigProvider()
-        val assembled = EarTemplateFormatter.assembleScript(
-            englishBody = englishText,
-            chineseSummary = if (suppressChineseHint) null else item.candidate.briefChineseSummary,
-            mode = latestConfig.playbackMode,
-            packageName = item.candidate.packageName,
-            appLabel = item.candidate.appName,
-            sender = item.candidate.sender,
-            isDeterministicAlert = isDeterministicAlert,
-            hasBuiltInLeadIn = hasBuiltInLeadIn
-        )
+        val assembled = if (latestConfig.learningModeEnabled) {
+            val cleanedSentence = EarTemplateFormatter.clampWords(
+                englishText.trim(),
+                EarTemplateFormatter.MAX_LEARNING_SPOKEN_WORDS
+            ).let { s ->
+                if (s.isNotEmpty() && s.last() !in setOf('.', '!', '?')) "$s." else s
+            }
+            val briefZh = if (!suppressChineseHint && latestConfig.playbackMode == dev.ian.noticlaw.domain.ear.EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH) {
+                item.candidate.briefChineseSummary?.trim()?.take(24)
+            } else {
+                null
+            }
+            EarLearningScriptBuilder.build(
+                englishSpeech = cleanedSentence,
+                chineseHintSpeech = briefZh,
+                keyPhrases = keyPhrases,
+                config = latestConfig
+            )
+        } else {
+            EarTemplateFormatter.assembleScript(
+                englishBody = englishText,
+                chineseSummary = if (suppressChineseHint) null else item.candidate.briefChineseSummary,
+                mode = latestConfig.playbackMode,
+                packageName = item.candidate.packageName,
+                appLabel = item.candidate.appName,
+                sender = item.candidate.sender,
+                isDeterministicAlert = isDeterministicAlert,
+                hasBuiltInLeadIn = hasBuiltInLeadIn
+            )
+        }
+
         val safeScript = EarLanguageGuard.enforcePlaybackMode(
             script = assembled,
             mode = latestConfig.playbackMode
@@ -399,7 +506,8 @@ internal object EarBriefingScriptPlanner {
         }
         return PlannedBriefingScript(
             script = safeScript,
-            sourceName = sourceName
+            sourceName = sourceName,
+            shouldDepositToReviewCorpus = depositToCorpus
         )
     }
 }

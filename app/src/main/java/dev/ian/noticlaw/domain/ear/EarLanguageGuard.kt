@@ -56,7 +56,9 @@ object EarLanguageGuard {
 
     /**
      * Final fail-closed playback gate applied before handing a script to any TTS engine:
-     * - Rejects any script whose [SpokenBriefingScript.englishSpeech] is not strictly safe English.
+     * - Rejects any script whose [SpokenBriefingScript.englishSpeech] or any [SpeechSegment.text]
+     *   is not strictly safe English (zero CJK).
+     * - Filters [SpokenBriefingScript.keyPhrases] to strictly safe English.
      * - In [EarPlaybackMode.ENGLISH_ONLY], unconditionally strips [SpokenBriefingScript.chineseHintSpeech].
      */
     fun enforcePlaybackMode(
@@ -66,9 +68,18 @@ object EarLanguageGuard {
         if (!isSafeEnglishSpeech(script.englishSpeech)) {
             return null
         }
+        if (script.segments.any { !isSafeEnglishSpeech(it.text) }) {
+            return null
+        }
+        val safePhrases = script.keyPhrases.filter(::isSafeEnglishSpeech)
         return when (mode) {
-            EarPlaybackMode.ENGLISH_ONLY -> script.copy(chineseHintSpeech = null)
-            EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH -> script
+            EarPlaybackMode.ENGLISH_ONLY -> script.copy(
+                chineseHintSpeech = null,
+                keyPhrases = safePhrases
+            )
+            EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH -> script.copy(
+                keyPhrases = safePhrases
+            )
         }
     }
 

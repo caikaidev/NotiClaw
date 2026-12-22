@@ -27,6 +27,7 @@ class SherpaOnnxTtsEngineTest {
         var released = false
             private set
         var generatedTexts = mutableListOf<String>()
+        var generatedSpeeds = mutableListOf<Float>()
 
         override fun generateWithCallback(
             text: String,
@@ -35,6 +36,7 @@ class SherpaOnnxTtsEngineTest {
             onChunk: (FloatArray) -> Boolean
         ) {
             generatedTexts += text
+            generatedSpeeds += speed
             for (i in 0 until chunksPerCall) {
                 val keepGoing = onChunk(FloatArray(2_400) { 0.1f })
                 if (!keepGoing) break
@@ -195,5 +197,47 @@ class SherpaOnnxTtsEngineTest {
 
         assertNull("Aborted playback should not report completed metrics", metrics)
         assertEquals(1, written.get())
+    }
+
+    @Test
+    fun synthesizesMultiPassLearningSegmentsWithPausesInSingleSession() = runTest {
+        val fakeSession = FakeSession(sampleRate = 24_000, chunksPerCall = 1)
+        val engine = SherpaOnnxTtsEngine(
+            scope = backgroundScope,
+            sessionFactory = object : NativeTtsSessionFactory {
+                override fun create(resolved: ResolvedTtsModel, numThreads: Int): NativeTtsSession =
+                    fakeSession
+            },
+            idleTimeoutOverrideMillis = 60_000L,
+            workDispatcher = StandardTestDispatcher(testScheduler)
+        )
+
+        var sessionReadyCount = 0
+        var totalSamples = 0L
+        val metrics = engine.synthesizeSegmentsStreaming(
+            resolved = fakeResolved(TtsModelTier.LIGHTWEIGHT),
+            segments = listOf(
+                SherpaSynthSegment(chunks = listOf("Your package is ready."), speed = 1.0f, pauseAfterMillis = 500L),
+                SherpaSynthSegment(chunks = listOf("Your package is ready."), speed = 0.78f, pauseAfterMillis = 500L),
+                SherpaSynthSegment(chunks = listOf("Key phrase: pick up."), speed = 0.78f, pauseAfterMillis = 0L)
+            ),
+            speakerId = 1,
+            shouldContinue = { true },
+            onSessionReady = {
+                sessionReadyCount++
+                true
+            },
+            onPcmChunk = { samples ->
+                totalSamples += samples.size
+                true
+            }
+        )
+
+        assertNotNull(metrics)
+        assertEquals("Multi-pass learning must open AudioTrack session once", 1, sessionReadyCount)
+        assertEquals(listOf(1.0f, 0.78f, 0.78f), fakeSession.generatedSpeeds)
+        // 3 speech chunks (3 * 2400 = 7200) + 2 silence pauses (2 * 12000 = 24000) = 31200 samples (1300ms)
+        assertEquals(31_200L, totalSamples)
+        assertEquals(1_300L, metrics!!.audioDurationMillis)
     }
 }

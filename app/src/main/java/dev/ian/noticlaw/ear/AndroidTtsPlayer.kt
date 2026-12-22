@@ -166,16 +166,41 @@ class AndroidTtsPlayer(
             val padId = "ear_pad_${UUID.randomUUID()}"
             engine.playSilentUtterance(BLUETOOTH_WAKE_PADDING_MILLIS, TextToSpeech.QUEUE_FLUSH, padId)
 
-            val enOk = speakSegment(
-                engine = engine,
-                text = script.englishSpeech,
-                voice = englishVoice,
-                queueMode = TextToSpeech.QUEUE_ADD
-            )
-            if (!enOk || !verifyStillAllowed()) {
-                return@withLock enOk
+            val segments = script.effectiveSegments(rate)
+            var allSegmentsOk = true
+            for ((index, segment) in segments.withIndex()) {
+                if (!verifyStillAllowed() || !speakingFlag.get()) {
+                    return@withLock false
+                }
+                if (!EarLanguageGuard.isSafeEnglishSpeech(segment.text)) {
+                    Timber.w("event=ear_system_tts_blocked_non_english_segment index=%d", index)
+                    return@withLock false
+                }
+                val segRate = segment.speedMultiplier.coerceIn(
+                    EarBriefingConfig.MIN_SLOW_SPEECH_RATE,
+                    EarBriefingConfig.MAX_SPEECH_RATE
+                )
+                engine.setSpeechRate(segRate)
+                val segOk = speakSegment(
+                    engine = engine,
+                    text = segment.text,
+                    voice = englishVoice,
+                    queueMode = TextToSpeech.QUEUE_ADD
+                )
+                if (!segOk || !verifyStillAllowed()) {
+                    allSegmentsOk = false
+                    break
+                }
+                if (segment.pauseAfterMillis > 0L && index < segments.lastIndex) {
+                    val pauseId = "ear_pause_${UUID.randomUUID()}"
+                    engine.playSilentUtterance(segment.pauseAfterMillis, TextToSpeech.QUEUE_ADD, pauseId)
+                }
+            }
+            if (!allSegmentsOk || !verifyStillAllowed()) {
+                return@withLock allSegmentsOk
             }
 
+            engine.setSpeechRate(rate)
             val zhHint = script.chineseHintSpeech
             val zhVoice = selectedChineseVoice
             if (!zhHint.isNullOrBlank() && zhVoice != null && isChineseHintAllowed() && verifyStillAllowed()) {
@@ -517,7 +542,7 @@ class AndroidTtsPlayer(
         private const val BILINGUAL_GAP_MILLIS = 350L
         private const val TTS_INIT_TIMEOUT_MILLIS = 5_000L
         private const val UTTERANCE_TIMEOUT_MILLIS = 18_000L
-        private const val WAKE_LOCK_TIMEOUT_MILLIS = 20_000L
+        private const val WAKE_LOCK_TIMEOUT_MILLIS = 45_000L
         private const val WAKE_LOCK_TAG = "NotiClaw:EarBriefing"
         private const val TEST_SAMPLE_ENGLISH =
             "NotiClaw ear briefing is ready. You have a new message."

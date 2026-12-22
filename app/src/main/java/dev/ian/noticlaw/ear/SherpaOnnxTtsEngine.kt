@@ -127,6 +127,12 @@ class SherpaNativeTtsSessionFactory : NativeTtsSessionFactory {
     )
 }
 
+data class SherpaSynthSegment(
+    val chunks: List<String>,
+    val speed: Float,
+    val pauseAfterMillis: Long = 0L
+)
+
 /**
  * Manages the native sherpa-onnx TTS session lifecycle with strict memory governance:
  * - Lazy loads the active tier on demand (never competes with 2.57GB `.litertlm` at startup).
@@ -182,8 +188,30 @@ class SherpaOnnxTtsEngine(
         shouldContinue: () -> Boolean,
         onSessionReady: (sampleRate: Int) -> Boolean,
         onPcmChunk: (FloatArray) -> Boolean
+    ): TtsSynthesisMetrics? = synthesizeSegmentsStreaming(
+        resolved = resolved,
+        segments = if (chunks.isEmpty()) emptyList() else listOf(SherpaSynthSegment(chunks = chunks, speed = speed)),
+        speakerId = speakerId,
+        shouldContinue = shouldContinue,
+        onSessionReady = onSessionReady,
+        onPcmChunk = onPcmChunk
+    )
+
+    /**
+     * Synthesizes multi-pass learning segments (e.g. normal speed -> pause -> slow speed ->
+     * key phrases) in a single continuous PCM AudioTrack stream, writing zero-PCM silence
+     * pauses between segments so Bluetooth audio stays seamless while still aborting in <10ms.
+     */
+    suspend fun synthesizeSegmentsStreaming(
+        resolved: ResolvedTtsModel,
+        segments: List<SherpaSynthSegment>,
+        speakerId: Int,
+        shouldContinue: () -> Boolean,
+        onSessionReady: (sampleRate: Int) -> Boolean,
+        onPcmChunk: (FloatArray) -> Boolean
     ): TtsSynthesisMetrics? = withContext(workDispatcher) {
-        if (chunks.isEmpty()) return@withContext null
+        val validSegments = segments.filter { it.chunks.isNotEmpty() }
+        if (validSegments.isEmpty()) return@withContext null
         abortFlag.set(false)
         cancelIdleTimer()
 
@@ -210,37 +238,58 @@ class SherpaOnnxTtsEngine(
             var chunkCallbacks = 0
             var completedAll = true
 
-            for (chunk in chunks) {
+            for (segment in validSegments) {
                 if (abortFlag.get() || !shouldContinue()) {
                     completedAll = false
                     break
                 }
-                session.generateWithCallback(
-                    text = chunk,
-                    sid = speakerId,
-                    speed = speed
-                ) { samples ->
+                for (chunk in segment.chunks) {
                     if (abortFlag.get() || !shouldContinue()) {
                         completedAll = false
-                        false
-                    } else if (samples.isEmpty()) {
-                        true
-                    } else {
-                        val callbackNow = nowMillis()
-                        if (firstChunkAt == null) {
-                            firstChunkAt = callbackNow
-                        }
-                        chunkCallbacks++
-                        totalSamples += samples.size
-                        val keepGoing = onPcmChunk(samples)
-                        playbackWriteMillis += (nowMillis() - callbackNow).coerceAtLeast(0L)
-                        if (!keepGoing) {
-                            completedAll = false
-                        }
-                        keepGoing
+                        break
                     }
+                    session.generateWithCallback(
+                        text = chunk,
+                        sid = speakerId,
+                        speed = segment.speed
+                    ) { samples ->
+                        if (abortFlag.get() || !shouldContinue()) {
+                            completedAll = false
+                            false
+                        } else if (samples.isEmpty()) {
+                            true
+                        } else {
+                            val callbackNow = nowMillis()
+                            if (firstChunkAt == null) {
+                                firstChunkAt = callbackNow
+                            }
+                            chunkCallbacks++
+                            totalSamples += samples.size
+                            val keepGoing = onPcmChunk(samples)
+                            playbackWriteMillis += (nowMillis() - callbackNow).coerceAtLeast(0L)
+                            if (!keepGoing) {
+                                completedAll = false
+                            }
+                            keepGoing
+                        }
+                    }
+                    if (!completedAll) break
                 }
                 if (!completedAll) break
+
+                if (segment.pauseAfterMillis > 0L && sampleRate > 0) {
+                    val silenceSamples = ((sampleRate.toLong() * segment.pauseAfterMillis) / 1000L).toInt()
+                    if (silenceSamples > 0) {
+                        val silenceStart = nowMillis()
+                        val keepGoing = onPcmChunk(FloatArray(silenceSamples))
+                        playbackWriteMillis += (nowMillis() - silenceStart).coerceAtLeast(0L)
+                        totalSamples += silenceSamples
+                        if (!keepGoing || abortFlag.get() || !shouldContinue()) {
+                            completedAll = false
+                            break
+                        }
+                    }
+                }
             }
 
             val wallMillis = (nowMillis() - synthStart).coerceAtLeast(1L)
@@ -269,8 +318,9 @@ class SherpaOnnxTtsEngine(
                 sampleRate = sampleRate
             )
             Timber.i(
-                "event=ear_sherpa_synth_done pack=%s coldMs=%d ttfaMs=%d synthMs=%d wallMs=%d audioMs=%d rtf=%.2f chunks=%d sr=%d",
+                "event=ear_sherpa_synth_done pack=%s segments=%d coldMs=%d ttfaMs=%d synthMs=%d wallMs=%d audioMs=%d rtf=%.2f chunks=%d sr=%d",
                 resolved.spec.packId,
+                validSegments.size,
                 metrics.coldLoadMillis,
                 metrics.ttfaMillis,
                 metrics.totalSynthesisMillis,

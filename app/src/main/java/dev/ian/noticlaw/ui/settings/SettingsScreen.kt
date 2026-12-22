@@ -149,6 +149,11 @@ fun SettingsScreen(
     val forwardConfig by viewModel.forwardConfig.collectAsStateWithLifecycle()
     val forwardTestState by viewModel.forwardTestState.collectAsStateWithLifecycle()
     val earBriefingConfig by viewModel.earBriefingConfig.collectAsStateWithLifecycle()
+    val earLearningBudget by viewModel.earLearningBudget.collectAsStateWithLifecycle()
+    val todayLearnedCount by viewModel.todayLearnedCount.collectAsStateWithLifecycle()
+    val cloudflareRelayConfig by viewModel.cloudflareRelayConfig.collectAsStateWithLifecycle()
+    val cloudflareTestState by viewModel.cloudflareTestState.collectAsStateWithLifecycle()
+    val eveningReviewExportState by viewModel.eveningReviewExportState.collectAsStateWithLifecycle()
     val headphoneState by viewModel.headphoneState.collectAsStateWithLifecycle()
     val earTtsStatus by viewModel.earTtsStatus.collectAsStateWithLifecycle()
     val earTtsPackStates by viewModel.earTtsPackStates.collectAsStateWithLifecycle()
@@ -269,6 +274,11 @@ fun SettingsScreen(
                     SettingsPage.EAR_BRIEFING -> SettingsPageColumn {
                         EarBriefingSettingsSection(
                             config = earBriefingConfig,
+                            learningBudget = earLearningBudget,
+                            todayLearnedCount = todayLearnedCount,
+                            cloudflareConfig = cloudflareRelayConfig,
+                            cloudflareTestState = cloudflareTestState,
+                            eveningReviewExportState = eveningReviewExportState,
                             headphoneState = headphoneState,
                             ttsStatus = earTtsStatus,
                             ttsPackStates = earTtsPackStates,
@@ -276,6 +286,11 @@ fun SettingsScreen(
                             remoteAiActive = remoteActive,
                             onToggleEnabled = viewModel::setEarBriefingEnabled,
                             onUpdateConfig = viewModel::updateEarBriefingConfig,
+                            onResetTemplateFamiliarity = viewModel::resetEarTemplateFamiliarity,
+                            onSaveCloudflareConfig = viewModel::saveCloudflareRelayConfig,
+                            onTestCloudflareRelay = viewModel::testCloudflareRelay,
+                            onExportEveningReview = viewModel::exportEveningReview,
+                            suggestedEveningReviewFileName = viewModel::suggestedEveningReviewFileName,
                             onTrustBluetoothDevice = viewModel::addTrustedBluetoothDevice,
                             onRemoveTrustedBluetoothDevice = viewModel::removeTrustedBluetoothDevice,
                             onRefreshDevicesAndTts = viewModel::refreshEarBriefingStatus,

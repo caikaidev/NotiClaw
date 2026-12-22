@@ -5,6 +5,9 @@ import dev.ian.noticlaw.ai.local.InferenceScheduler
 import dev.ian.noticlaw.ai.local.LiteRtEngine
 import dev.ian.noticlaw.ai.remote.ChatCompletionRequest
 import dev.ian.noticlaw.ai.remote.ChatCompletionTransport
+import dev.ian.noticlaw.ai.remote.CloudflareRelayConfig
+import dev.ian.noticlaw.ai.remote.CloudflareRelayRequest
+import dev.ian.noticlaw.ai.remote.CloudflareRelayTransport
 import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.corpus.ChineseCorpusProcessor
@@ -545,5 +548,138 @@ class EarTranslatorTest {
             outcome
         )
         assertEquals(1, warmUps)
+    }
+
+    private class FakeCloudflareTransport(
+        private val reply: String = "SENTENCE: Your package is ready to pick up.\nPHRASES: ready to | pick up",
+        private val delayMillis: Long = 0L,
+        private val throwError: Exception? = null
+    ) : CloudflareRelayTransport {
+        var calls = 0
+        var lastPrompt: String? = null
+        override suspend fun generate(request: CloudflareRelayRequest): String {
+            calls++
+            lastPrompt = request.prompt
+            if (delayMillis > 0L) delay(delayMillis)
+            throwError?.let { throw it }
+            return reply
+        }
+    }
+
+    @Test
+    fun cloudflareRelayRewritesRedactedNonSensitiveNotificationAndNeverSendsSensitiveOnes() = runTest {
+        val cfConfig = MutableStateFlow(
+            CloudflareRelayConfig(
+                enabled = true,
+                endpoint = CloudflareRelayConfig.DEFAULT_ENDPOINT,
+                model = CloudflareRelayConfig.DEFAULT_MODEL,
+                relayToken = "test-relay-token"
+            )
+        )
+        val cfTransport = FakeCloudflareTransport()
+        val localEngine = FakeLiteRtEngine(
+            isReady = true,
+            isLoaded = true,
+            reply = "SENTENCE: Are you coming home for dinner tonight?\nPHRASES: coming home | for dinner"
+        )
+        val cache = InMemoryCorpusCache()
+        val translator = EarTranslator(
+            localEngine = localEngine,
+            inferenceScheduler = InferenceScheduler(),
+            remoteConfig = MutableStateFlow(RemoteAiConfig()),
+            remoteTransport = FakeTransport(),
+            corpusCache = cache,
+            cloudflareConfig = cfConfig,
+            cloudflareTransport = cfTransport
+        )
+
+        // 1. Non-sensitive delivery notification uses CF relay with PII redacted locally.
+        val deliveryCandidate = EarBriefingCandidate(
+            notificationKey = "k_cf_deliv",
+            packageName = "com.cainiao.wireless",
+            appName = "菜鸟",
+            conversationKey = "cainiao|1",
+            sender = "李明",
+            sanitizedText = "收件人：李明，快递已送到北京市朝阳区建国路88号驿站，请今晚来拿",
+            briefChineseSummary = "快递已送到驿站",
+            chargeAlert = null,
+            priority = Priority.NORMAL,
+            postedAt = 1_000L
+        )
+        val cloudResult = translator.translate(deliveryCandidate, EarBriefingConfig(enabled = true))
+        assertNotNull(cloudResult)
+        assertEquals(TranslationSource.L2_CLOUDFLARE_RELAY, cloudResult!!.source)
+        assertEquals("Your package is ready to pick up.", cloudResult.englishText)
+        assertEquals(listOf("ready to", "pick up"), cloudResult.keyPhrases)
+        assertEquals(1, cfTransport.calls)
+        assertFalse("Sender name must not leak to cloud", cfTransport.lastPrompt!!.contains("李明"))
+        assertFalse("Address must not leak to cloud", cfTransport.lastPrompt!!.contains("建国路88号"))
+
+        // 2. Private WeChat message MUST NOT be sent to CF relay by default; falls back to local model.
+        val privateChat = candidate("今晚回家吃晚饭吗", sender = "Mom")
+        val localResult = translator.translate(privateChat, EarBriefingConfig(enabled = true))
+        assertNotNull(localResult)
+        assertEquals(TranslationSource.L1_LOCAL_MODEL, localResult!!.source)
+        assertEquals("Are you coming home for dinner tonight?", localResult.englishText)
+        assertEquals("CF relay must not be called for private chats by default", 1, cfTransport.calls)
+        assertEquals(1, localEngine.freeformCalls)
+    }
+
+    @Test
+    fun cloudflareRelayFailureAndCircuitBreakerNeverBlockLocalFallback() = runTest {
+        var now = 10_000L
+        val cfConfig = MutableStateFlow(
+            CloudflareRelayConfig(
+                enabled = true,
+                relayToken = "test-relay-token"
+            )
+        )
+        val failingCf = FakeCloudflareTransport(throwError = java.io.IOException("network down"))
+        val localEngine = FakeLiteRtEngine(
+            isReady = true,
+            isLoaded = true,
+            reply = "SENTENCE: Your package arrived at the locker.\nPHRASES: arrived at | the locker"
+        )
+        val translator = EarTranslator(
+            localEngine = localEngine,
+            inferenceScheduler = InferenceScheduler(),
+            remoteConfig = MutableStateFlow(RemoteAiConfig()),
+            remoteTransport = FakeTransport(),
+            corpusCache = InMemoryCorpusCache(),
+            cloudflareConfig = cfConfig,
+            cloudflareTransport = failingCf,
+            clock = { now }
+        )
+
+        val base = EarBriefingCandidate(
+            notificationKey = "k_fail",
+            packageName = "com.cainiao.wireless",
+            appName = "菜鸟",
+            conversationKey = "cainiao|fail",
+            sender = null,
+            sanitizedText = "您的快递已到达菜鸟驿站",
+            briefChineseSummary = null,
+            chargeAlert = null,
+            priority = Priority.NORMAL,
+            postedAt = 1_000L
+        )
+
+        // Three failures open the circuit breaker; every call still succeeds via local model.
+        repeat(3) { i ->
+            val res = translator.translate(
+                base.copy(notificationKey = "k_$i", sanitizedText = "您的快递已到达第${i}号柜"),
+                EarBriefingConfig(enabled = true)
+            )
+            assertEquals(TranslationSource.L1_LOCAL_MODEL, res?.source)
+        }
+        assertEquals(3, failingCf.calls)
+
+        // Fourth call during cooldown skips CF immediately (calls stays 3) and uses local model.
+        val fourth = translator.translate(
+            base.copy(notificationKey = "k_4", sanitizedText = "您的快递已到达第4号柜"),
+            EarBriefingConfig(enabled = true)
+        )
+        assertEquals(TranslationSource.L1_LOCAL_MODEL, fourth?.source)
+        assertEquals("Circuit breaker must skip CF during cooldown", 3, failingCf.calls)
     }
 }

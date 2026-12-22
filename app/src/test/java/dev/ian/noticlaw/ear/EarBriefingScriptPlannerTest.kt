@@ -99,7 +99,7 @@ class EarBriefingScriptPlannerTest {
     }
 
     @Test
-    fun normalPriorityColdLocalModelSpeaksEnglishNoticeInsteadOfStayingSilent() = runTest {
+    fun normalPriorityColdLocalModelSpeaksLearningTemplateInsteadOfStayingSilent() = runTest {
         val translator = EarTranslator(
             localEngine = FakeEngine(isReady = true, isLoaded = false),
             inferenceScheduler = InferenceScheduler(),
@@ -110,6 +110,7 @@ class EarBriefingScriptPlannerTest {
         val item = queuedItem(body = "明天下午两点在会议室开项目例会")
         val config = EarBriefingConfig(
             enabled = true,
+            learningModeEnabled = true,
             playbackMode = EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH
         )
 
@@ -120,14 +121,26 @@ class EarBriefingScriptPlannerTest {
         )
         assertNotNull("Untranslatable messages must still be announced", planned)
         planned!!
-        assertEquals("L0_TRANSLATION_UNAVAILABLE_NOTICE", planned.sourceName)
-        assertEquals("New message from Alex on WeChat. Translation is unavailable.", planned.script.englishSpeech)
+        assertEquals(TranslationSource.L0_LEARNING_TEMPLATE.name, planned.sourceName)
+        assertEquals("You have a meeting update on WeChat. Please check the time.", planned.script.englishSpeech)
+        assertTrue(planned.script.isLearningMode)
+        assertEquals(3, planned.script.segments.size)
         assertTrue(EarLanguageGuard.isSafeEnglishSpeech(planned.script.englishSpeech))
         assertNull("The Chinese original must never be spoken as a fallback", planned.script.chineseHintSpeech)
+
+        // Classic non-learning mode retains the translation-unavailable notice.
+        val classicPlanned = EarBriefingScriptPlanner.prepare(
+            item = item,
+            translator = translator,
+            latestConfigProvider = { config.copy(learningModeEnabled = false) }
+        )
+        assertNotNull(classicPlanned)
+        assertEquals("L0_TRANSLATION_UNAVAILABLE_NOTICE", classicPlanned!!.sourceName)
+        assertEquals("New message from Alex on WeChat. Translation is unavailable.", classicPlanned.script.englishSpeech)
     }
 
     @Test
-    fun modelExceptionsAndUnparseableOutputStillProduceEnglishNotice() = runTest {
+    fun modelExceptionsAndUnparseableOutputStillProduceEnglishTemplate() = runTest {
         val failures: List<suspend (String) -> String> = listOf(
             { throw IllegalStateException("LiteRtLmJniException: rendered string does not start with previous") },
             { "<think>" }
@@ -146,7 +159,7 @@ class EarBriefingScriptPlannerTest {
                 latestConfigProvider = { EarBriefingConfig(enabled = true) }
             )
             assertNotNull(planned)
-            assertEquals("L0_TRANSLATION_UNAVAILABLE_NOTICE", planned!!.sourceName)
+            assertEquals(TranslationSource.L0_LEARNING_TEMPLATE.name, planned!!.sourceName)
             assertTrue(EarLanguageGuard.isSafeEnglishSpeech(planned.script.englishSpeech))
         }
     }
@@ -196,6 +209,7 @@ class EarBriefingScriptPlannerTest {
         )
         val config = EarBriefingConfig(
             enabled = true,
+            learningModeEnabled = true,
             playbackMode = EarPlaybackMode.ENGLISH_ONLY
         )
 
@@ -205,9 +219,9 @@ class EarBriefingScriptPlannerTest {
             latestConfigProvider = { config }
         )
         assertNotNull(planned)
-        assertEquals("L0_TRANSLATION_UNAVAILABLE_NOTICE", planned!!.sourceName)
+        assertEquals(TranslationSource.L0_LEARNING_TEMPLATE.name, planned!!.sourceName)
         assertEquals(
-            "Important message from Alex on WeChat. Translation is unavailable.",
+            "You have an important message from Alex on WeChat. Please check your phone.",
             planned.script.englishSpeech
         )
         assertNull(planned.script.chineseHintSpeech)
@@ -218,6 +232,7 @@ class EarBriefingScriptPlannerTest {
     fun switchingToEnglishOnlyMidTranslationPreventsChineseHintFromBeingSpoken() = runTest {
         var currentConfig = EarBriefingConfig(
             enabled = true,
+            learningModeEnabled = true,
             playbackMode = EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH
         )
         val translator = EarTranslator(
@@ -227,7 +242,7 @@ class EarBriefingScriptPlannerTest {
                 onFreeform = {
                     // Simulate user toggling playback mode to ENGLISH_ONLY while local LLM is running.
                     currentConfig = currentConfig.copy(playbackMode = EarPlaybackMode.ENGLISH_ONLY)
-                    "Are you coming home for dinner tonight?"
+                    "SENTENCE: Are you coming home for dinner tonight?\nPHRASES: coming home | for dinner"
                 }
             ),
             inferenceScheduler = InferenceScheduler(),
@@ -243,7 +258,9 @@ class EarBriefingScriptPlannerTest {
             latestConfigProvider = { currentConfig }
         )
         assertNotNull(planned)
-        assertEquals("WeChat from Alex: Are you coming home for dinner tonight?", planned!!.script.englishSpeech)
+        assertEquals("Are you coming home for dinner tonight?", planned!!.script.englishSpeech)
+        assertEquals(3, planned.script.segments.size)
+        assertEquals(listOf("coming home", "for dinner"), planned.script.keyPhrases)
         assertNull(
             "Chinese hint MUST be stripped when user switches to ENGLISH_ONLY mid-translation",
             planned.script.chineseHintSpeech

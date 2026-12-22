@@ -11,6 +11,9 @@ import dev.ian.noticlaw.domain.corpus.CorpusStatus
 import dev.ian.noticlaw.domain.corpus.VocalLabExportFormatter
 import dev.ian.noticlaw.domain.corpus.VocalLabLevel
 import dev.ian.noticlaw.domain.corpus.VocalLabPhrase
+import dev.ian.noticlaw.domain.ear.EarLanguageGuard
+import dev.ian.noticlaw.domain.ear.EveningReviewBundle
+import dev.ian.noticlaw.domain.ear.EveningReviewFormatter
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +56,24 @@ class CorpusRepository(
     fun observeActiveCount(): Flow<Int> = corpusDao.observeActiveCount()
 
     fun observeApprovedCount(): Flow<Int> = corpusDao.observeApprovedCount()
+
+    fun observeLearnedCountForDate(date: String): Flow<Int> =
+        corpusDao.observeLearnedCountForDate(date)
+
+    fun observeLearnedItemsForDate(date: String): Flow<List<CorpusItem>> =
+        corpusDao.observeByLearnedDate(date).map { list -> list.map(CorpusEntryEntity::toDomain) }
+
+    suspend fun buildEveningReviewBundle(date: String): EveningReviewBundle = withContext(Dispatchers.IO) {
+        val items = corpusDao.getByLearnedDate(date).map(CorpusEntryEntity::toDomain)
+        EveningReviewFormatter.fromCorpusItems(date = date, items = items)
+    }
+
+    suspend fun buildRecentEveningReviewBundle(limit: Int = 100): EveningReviewBundle =
+        withContext(Dispatchers.IO) {
+            val today = EveningReviewFormatter.localDateKey(System.currentTimeMillis())
+            val items = corpusDao.getRecentLearned(limit).map(CorpusEntryEntity::toDomain)
+            EveningReviewFormatter.fromCorpusItems(date = today, items = items)
+        }
 
     fun shouldCollectFromUnmonitored(): Boolean {
         val current = configStore.config.value
@@ -525,6 +546,114 @@ class CorpusRepository(
                 occurrenceCount = 1,
                 createdAt = timestamp,
                 lastSeenAt = timestamp
+            )
+        )
+    }
+
+    /**
+     * Deposits a spoken Learning Broadcast sentence into `corpus_entries` tagged with
+     * its source app, local date (`YYYY-MM-DD`), key phrases, and rewrite origin so it
+     * is immediately available for evening review export and future sync.
+     */
+    suspend fun recordEarLearningSentence(
+        sourceText: String,
+        englishSentence: String,
+        keyPhrases: List<String>,
+        sourcePackage: String,
+        sourceAppName: String?,
+        learningSource: String,
+        timestamp: Long
+    ) = withContext(Dispatchers.IO) {
+        val cleanedEn = englishSentence.trim()
+        if (cleanedEn.isEmpty() || !EarLanguageGuard.isSafeEnglishSpeech(cleanedEn)) return@withContext
+        val cleanedSource = sourceText.trim().ifEmpty { cleanedEn }
+        val dateKey = EveningReviewFormatter.localDateKey(timestamp)
+        val safePhrases = keyPhrases.filter(EarLanguageGuard::isSafeEnglishSpeech).distinct()
+        val phrasesJson = VocalLabExportFormatter.encodeChunksJson(safePhrases)
+
+        val fingerprint = ChineseCorpusProcessor.buildFingerprint(cleanedSource)
+            .ifEmpty { "en_${cleanedEn.lowercase().replace(Regex("""[^a-z0-9]+"""), "_").take(48)}" }
+        val existing = corpusDao.findByFingerprint(fingerprint)
+        val sourceTag = "src:${sourceAppName?.trim()?.takeIf(String::isNotEmpty) ?: sourcePackage}"
+        val dateTag = "date:$dateKey"
+
+        if (existing != null) {
+            val updatedTags = existing.tags
+                .split(',')
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .plus(listOf("ear_learning", dateTag, sourceTag))
+                .distinct()
+                .joinToString(",")
+            corpusDao.update(
+                existing.copy(
+                    englishText = cleanedEn,
+                    learnedDate = dateKey,
+                    keyPhrasesJson = phrasesJson ?: existing.keyPhrasesJson,
+                    learningSource = learningSource,
+                    focusHintZh = if (safePhrases.isNotEmpty()) {
+                        "Key phrases: ${safePhrases.joinToString(" / ")}"
+                    } else {
+                        existing.focusHintZh
+                    },
+                    tags = updatedTags,
+                    occurrenceCount = existing.occurrenceCount + 1,
+                    lastSeenAt = maxOf(existing.lastSeenAt, timestamp),
+                    status = if (existing.status == CorpusStatus.PENDING.code) {
+                        CorpusStatus.APPROVED.code
+                    } else {
+                        existing.status
+                    }
+                )
+            )
+            return@withContext
+        }
+
+        val cjkCount = ChineseCorpusProcessor.countCjkChars(cleanedSource)
+        val candidate = if (cjkCount >= 2) {
+            ChineseCorpusProcessor.analyzeSingleText(
+                text = cleanedSource,
+                packageName = sourcePackage,
+                options = configStore.config.value.toExtractionOptions().copy(
+                    minCjkChars = 2,
+                    minCjkRatio = 0.15
+                )
+            )
+        } else {
+            null
+        }
+        val title = candidate?.titleZh
+            ?: sourceAppName?.takeIf(String::isNotBlank)?.let { "$it · $dateKey" }
+            ?: "Learning · $dateKey"
+        val tags = ((candidate?.tags ?: listOf("en-US", "daily_chat")) + listOf("ear_learning", dateTag, sourceTag))
+            .distinct()
+            .joinToString(",")
+        val focusHint = safePhrases.takeIf { it.isNotEmpty() }?.let { "Key phrases: ${it.joinToString(" / ")}" }
+
+        corpusDao.insertIgnore(
+            CorpusEntryEntity(
+                fingerprint = fingerprint,
+                text = candidate?.text ?: cleanedSource,
+                titleZh = title,
+                englishText = cleanedEn,
+                vocalLabLevel = VocalLabLevel.DAILY.jsonValue,
+                focusHintZh = focusHint,
+                category = candidate?.category?.code ?: CorpusCategory.DAILY_CHAT.code,
+                difficulty = candidate?.difficulty?.code ?: "short",
+                style = candidate?.style?.code ?: "statement",
+                status = CorpusStatus.APPROVED.code,
+                cjkCharCount = candidate?.cjkCharCount ?: cjkCount,
+                estimatedDurationSec = candidate?.estimatedDurationSec ?: 3.0,
+                tags = tags,
+                qualityScore = candidate?.qualityScore ?: 90,
+                sourcePackage = sourcePackage,
+                sourceAppName = sourceAppName,
+                occurrenceCount = 1,
+                createdAt = timestamp,
+                lastSeenAt = timestamp,
+                learnedDate = dateKey,
+                keyPhrasesJson = phrasesJson,
+                learningSource = learningSource
             )
         )
     }

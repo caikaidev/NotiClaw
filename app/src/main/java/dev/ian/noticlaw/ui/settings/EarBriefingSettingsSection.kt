@@ -47,11 +47,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ai.remote.CloudflareRelayConfig
+import dev.ian.noticlaw.corpus.EveningReviewExportFormat
 import dev.ian.noticlaw.domain.ear.EarBriefScope
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
+import dev.ian.noticlaw.domain.ear.EarLearningBudgetState
 import dev.ian.noticlaw.domain.ear.EarPlaybackMode
 import dev.ian.noticlaw.domain.ear.EarTtsCatalog
 import dev.ian.noticlaw.domain.ear.EarTtsEnginePreference
@@ -76,6 +80,11 @@ import kotlin.math.abs
 @Composable
 fun EarBriefingSettingsSection(
     config: EarBriefingConfig,
+    learningBudget: EarLearningBudgetState,
+    todayLearnedCount: Int,
+    cloudflareConfig: CloudflareRelayConfig,
+    cloudflareTestState: CloudflareRelayTestState,
+    eveningReviewExportState: EveningReviewExportState,
     headphoneState: HeadphoneConnectionState,
     ttsStatus: TtsEngineStatus,
     ttsPackStates: Map<TtsModelTier, TtsPackInstallState>,
@@ -83,6 +92,11 @@ fun EarBriefingSettingsSection(
     remoteAiActive: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onUpdateConfig: ((EarBriefingConfig) -> EarBriefingConfig) -> Unit,
+    onResetTemplateFamiliarity: () -> Unit,
+    onSaveCloudflareConfig: (CloudflareRelayConfig) -> Boolean,
+    onTestCloudflareRelay: (CloudflareRelayConfig) -> Unit,
+    onExportEveningReview: (Uri, EveningReviewExportFormat) -> Unit,
+    suggestedEveningReviewFileName: (EveningReviewExportFormat) -> String,
     onTrustBluetoothDevice: (String) -> Unit,
     onRemoveTrustedBluetoothDevice: (String) -> Unit,
     onRefreshDevicesAndTts: () -> Unit,
@@ -96,12 +110,33 @@ fun EarBriefingSettingsSection(
     val context = LocalContext.current
     var manualDeviceName by remember { mutableStateOf("") }
     var pendingImportTier by remember { mutableStateOf(TtsModelTier.LIGHTWEIGHT) }
+    var cfEnabled by remember(cloudflareConfig) { mutableStateOf(cloudflareConfig.enabled) }
+    var cfEndpoint by remember(cloudflareConfig) { mutableStateOf(cloudflareConfig.endpoint) }
+    var cfModel by remember(cloudflareConfig) { mutableStateOf(cloudflareConfig.model) }
+    var cfToken by remember(cloudflareConfig) { mutableStateOf(cloudflareConfig.relayToken) }
+    var cfSavedFeedback by remember { mutableStateOf<Boolean?>(null) }
 
     val voicePackPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             onImportTtsPack(pendingImportTier, uri)
+        }
+    }
+
+    val reviewJsonExporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(EveningReviewExportFormat.REVIEW_JSON.mimeType)
+    ) { uri ->
+        if (uri != null) {
+            onExportEveningReview(uri, EveningReviewExportFormat.REVIEW_JSON)
+        }
+    }
+
+    val reviewMarkdownExporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(EveningReviewExportFormat.MARKDOWN.mimeType)
+    ) { uri ->
+        if (uri != null) {
+            onExportEveningReview(uri, EveningReviewExportFormat.MARKDOWN)
         }
     }
 
@@ -121,6 +156,327 @@ fun EarBriefingSettingsSection(
             text = stringResource(R.string.ear_briefing_media_rule_hint),
             color = MaterialTheme.colorScheme.primary
         )
+    }
+
+    SectionCard(title = stringResource(R.string.ear_learning_section_title)) {
+        SwitchRow(
+            title = stringResource(R.string.ear_learning_mode_title),
+            description = stringResource(R.string.ear_learning_mode_desc),
+            checked = config.learningModeEnabled,
+            onCheckedChange = { checked ->
+                onUpdateConfig { it.copy(learningModeEnabled = checked) }
+            },
+            modifier = Modifier.testTag("ear_learning_mode_switch")
+        )
+
+        ExpandableSection(visible = config.learningModeEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                Text(
+                    text = stringResource(R.string.ear_learning_normal_repeats_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                val normalRepeats = listOf(1, 2, 3)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    normalRepeats.forEachIndexed { index, count ->
+                        SegmentedButton(
+                            selected = config.normalRepeatCount == count,
+                            onClick = { onUpdateConfig { it.copy(normalRepeatCount = count) } },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = normalRepeats.size)
+                        ) {
+                            Text("${count}x")
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.ear_learning_slow_repeats_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                val slowRepeats = listOf(0, 1, 2)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    slowRepeats.forEachIndexed { index, count ->
+                        SegmentedButton(
+                            selected = config.slowRepeatCount == count,
+                            onClick = { onUpdateConfig { it.copy(slowRepeatCount = count) } },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = slowRepeats.size)
+                        ) {
+                            Text("${count}x")
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.ear_learning_slow_speed_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                val slowRates = listOf(0.70f to "0.70x", 0.78f to "0.78x", 0.85f to "0.85x")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    slowRates.forEachIndexed { index, (rate, label) ->
+                        SegmentedButton(
+                            selected = abs(config.slowSpeechRate - rate) < 0.04f,
+                            onClick = { onUpdateConfig { it.copy(slowSpeechRate = rate) } },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = slowRates.size)
+                        ) {
+                            Text(label)
+                        }
+                    }
+                }
+
+                SwitchRow(
+                    title = stringResource(R.string.ear_learning_key_phrases_title),
+                    description = stringResource(R.string.ear_learning_key_phrases_desc),
+                    checked = config.repeatKeyPhrases,
+                    onCheckedChange = { checked ->
+                        onUpdateConfig { it.copy(repeatKeyPhrases = checked) }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                Text(
+                    text = stringResource(R.string.ear_learning_daily_quota_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                val quotas = listOf(5 to "5", 10 to "10", 15 to "15", 0 to stringResource(R.string.ear_learning_quota_unlimited))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    quotas.forEachIndexed { index, (limit, label) ->
+                        SegmentedButton(
+                            selected = config.dailyQuotaLimit == limit,
+                            onClick = { onUpdateConfig { it.copy(dailyQuotaLimit = limit) } },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = quotas.size)
+                        ) {
+                            Text(label)
+                        }
+                    }
+                }
+                HintText(
+                    text = if (config.dailyQuotaLimit > 0) {
+                        stringResource(
+                            R.string.ear_learning_daily_quota_status,
+                            learningBudget.spokenCountToday,
+                            config.dailyQuotaLimit
+                        )
+                    } else {
+                        stringResource(
+                            R.string.ear_learning_daily_quota_status_unlimited,
+                            learningBudget.spokenCountToday
+                        )
+                    },
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                SwitchRow(
+                    title = stringResource(R.string.ear_learning_template_decay_title),
+                    description = stringResource(R.string.ear_learning_template_decay_desc),
+                    checked = config.templateFamiliarityDecayEnabled,
+                    onCheckedChange = { checked ->
+                        onUpdateConfig { it.copy(templateFamiliarityDecayEnabled = checked) }
+                    }
+                )
+                if (learningBudget.templateHeardCounts.values.any { it > 0 }) {
+                    TextButton(onClick = onResetTemplateFamiliarity) {
+                        Text(stringResource(R.string.ear_learning_reset_familiarity_button))
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                Text(
+                    text = stringResource(R.string.ear_learning_evening_review_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                HintText(
+                    text = stringResource(R.string.ear_learning_evening_review_desc, todayLearnedCount)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            reviewJsonExporter.launch(
+                                suggestedEveningReviewFileName(EveningReviewExportFormat.REVIEW_JSON)
+                            )
+                        },
+                        enabled = eveningReviewExportState !is EveningReviewExportState.Exporting,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.ear_learning_export_review_json))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            reviewMarkdownExporter.launch(
+                                suggestedEveningReviewFileName(EveningReviewExportFormat.MARKDOWN)
+                            )
+                        },
+                        enabled = eveningReviewExportState !is EveningReviewExportState.Exporting,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.ear_learning_export_review_md))
+                    }
+                }
+                when (eveningReviewExportState) {
+                    is EveningReviewExportState.Success -> HintText(
+                        text = stringResource(
+                            R.string.ear_learning_export_review_ok,
+                            eveningReviewExportState.summary.itemCount,
+                            eveningReviewExportState.summary.date
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    is EveningReviewExportState.Failure -> HintText(
+                        text = stringResource(
+                            R.string.ear_learning_export_review_failed,
+                            eveningReviewExportState.reason
+                        ),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    SectionCard(title = stringResource(R.string.ear_cloud_relay_section_title)) {
+        SwitchRow(
+            title = stringResource(R.string.ear_cloud_relay_enable_title),
+            description = stringResource(R.string.ear_cloud_relay_enable_desc),
+            checked = cfEnabled,
+            onCheckedChange = { checked ->
+                cfEnabled = checked
+                cfSavedFeedback = null
+                onSaveCloudflareConfig(
+                    CloudflareRelayConfig(
+                        enabled = checked,
+                        endpoint = cfEndpoint,
+                        model = cfModel,
+                        relayToken = cfToken
+                    )
+                )
+            },
+            modifier = Modifier.testTag("ear_cf_relay_enable_switch")
+        )
+        HintText(text = stringResource(R.string.ear_cloud_relay_privacy_hint))
+
+        ExpandableSection(visible = cfEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = cfEndpoint,
+                    onValueChange = {
+                        cfEndpoint = it
+                        cfSavedFeedback = null
+                    },
+                    label = { Text(stringResource(R.string.ear_cloud_relay_endpoint_label)) },
+                    placeholder = { Text(CloudflareRelayConfig.DEFAULT_ENDPOINT) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = cfModel,
+                    onValueChange = {
+                        cfModel = it
+                        cfSavedFeedback = null
+                    },
+                    label = { Text(stringResource(R.string.ear_cloud_relay_model_label)) },
+                    placeholder = { Text(CloudflareRelayConfig.DEFAULT_MODEL) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = cfToken,
+                    onValueChange = {
+                        cfToken = it
+                        cfSavedFeedback = null
+                    },
+                    label = { Text(stringResource(R.string.ear_cloud_relay_token_label)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SwitchRow(
+                    title = stringResource(R.string.ear_cloud_relay_private_chats_title),
+                    description = stringResource(R.string.ear_cloud_relay_private_chats_desc),
+                    checked = config.allowCloudPrivateChats,
+                    onCheckedChange = { checked ->
+                        onUpdateConfig { it.copy(allowCloudPrivateChats = checked) }
+                    }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            cfSavedFeedback = onSaveCloudflareConfig(
+                                CloudflareRelayConfig(
+                                    enabled = cfEnabled,
+                                    endpoint = cfEndpoint,
+                                    model = cfModel,
+                                    relayToken = cfToken
+                                )
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.ear_cloud_relay_save_button))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onTestCloudflareRelay(
+                                CloudflareRelayConfig(
+                                    enabled = cfEnabled,
+                                    endpoint = cfEndpoint,
+                                    model = cfModel,
+                                    relayToken = cfToken
+                                )
+                            )
+                        },
+                        enabled = cloudflareTestState !is CloudflareRelayTestState.Running && cfToken.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            stringResource(
+                                if (cloudflareTestState is CloudflareRelayTestState.Running) {
+                                    R.string.ear_cloud_relay_testing
+                                } else {
+                                    R.string.ear_cloud_relay_test_button
+                                }
+                            )
+                        )
+                    }
+                }
+                cfSavedFeedback?.let { saved ->
+                    HintText(
+                        text = stringResource(
+                            if (saved) R.string.ear_cloud_relay_saved_ok else R.string.ear_cloud_relay_saved_failed
+                        ),
+                        color = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+                when (cloudflareTestState) {
+                    is CloudflareRelayTestState.Success -> HintText(
+                        text = stringResource(
+                            R.string.ear_cloud_relay_test_ok,
+                            cloudflareTestState.durationMillis,
+                            cloudflareTestState.preview
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    is CloudflareRelayTestState.Failure -> HintText(
+                        text = stringResource(R.string.ear_cloud_relay_test_failed, cloudflareTestState.reason),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    else -> Unit
+                }
+            }
+        }
     }
 
     SectionCard(title = stringResource(R.string.ear_briefing_tts_section)) {

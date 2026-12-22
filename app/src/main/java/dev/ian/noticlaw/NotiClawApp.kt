@@ -10,12 +10,15 @@ import dev.ian.noticlaw.ai.local.AndroidLiteRtEngine
 import dev.ian.noticlaw.ai.local.InferenceScheduler
 import dev.ian.noticlaw.ai.local.LiteRtNotificationAnalyzer
 import dev.ian.noticlaw.ai.local.ModelManager
+import dev.ian.noticlaw.ai.remote.CloudflareRelayConfigStore
 import dev.ian.noticlaw.ai.remote.HttpChatCompletionTransport
+import dev.ian.noticlaw.ai.remote.HttpCloudflareRelayTransport
 import dev.ian.noticlaw.ai.remote.RemoteAiConfigStore
 import dev.ian.noticlaw.ai.remote.RemoteChatAnalyzer
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.corpus.CorpusConfigStore
 import dev.ian.noticlaw.corpus.CorpusRepository
+import dev.ian.noticlaw.corpus.EveningReviewExporter
 import dev.ian.noticlaw.corpus.MessageSampleRepository
 import dev.ian.noticlaw.corpus.VocalLabCorpusExporter
 import dev.ian.noticlaw.corpus.VocalLabCorpusSynthesizer
@@ -65,13 +68,17 @@ import dev.ian.noticlaw.ear.CompositeEarSpeechPlayer
 import dev.ian.noticlaw.ear.EarBriefingCoordinator
 import dev.ian.noticlaw.ear.EarConfigStore
 import dev.ian.noticlaw.ear.EarCorpusCache
+import dev.ian.noticlaw.ear.EarLearningBudgetStore
 import dev.ian.noticlaw.ear.EarPipelineTrace
 import dev.ian.noticlaw.ear.EarPlaybackService
+import dev.ian.noticlaw.ear.EarSpokenCorpusRecorder
 import dev.ian.noticlaw.ear.EarStage
 import dev.ian.noticlaw.ear.EarStageOutcome
 import dev.ian.noticlaw.ear.EarSpeechPlayer
 import dev.ian.noticlaw.ear.EarTranslator
+import dev.ian.noticlaw.ear.EveningReviewSyncGateway
 import dev.ian.noticlaw.ear.HeadphoneStateMonitor
+import dev.ian.noticlaw.ear.NoOpEveningReviewSyncGateway
 import dev.ian.noticlaw.ear.SherpaOnnxTtsEngine
 import dev.ian.noticlaw.ear.TtsModelManager
 import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
@@ -171,6 +178,16 @@ class NotiClawApp : Application() {
     lateinit var deferredModelAnalyzer: DeferredModelAnalyzer
         private set
     lateinit var earConfigStore: EarConfigStore
+        private set
+    lateinit var earLearningBudgetStore: EarLearningBudgetStore
+        private set
+    lateinit var cloudflareRelayConfigStore: CloudflareRelayConfigStore
+        private set
+    lateinit var cloudflareRelayTransport: HttpCloudflareRelayTransport
+        private set
+    lateinit var eveningReviewExporter: EveningReviewExporter
+        private set
+    var eveningReviewSyncGateway: EveningReviewSyncGateway = NoOpEveningReviewSyncGateway
         private set
     lateinit var headphoneStateMonitor: HeadphoneStateMonitor
         private set
@@ -290,6 +307,10 @@ class NotiClawApp : Application() {
             database = database
         )
         earConfigStore = EarConfigStore(this)
+        earLearningBudgetStore = EarLearningBudgetStore(this)
+        cloudflareRelayConfigStore = CloudflareRelayConfigStore(this)
+        cloudflareRelayTransport = HttpCloudflareRelayTransport()
+        eveningReviewExporter = EveningReviewExporter(this, corpusRepository)
         headphoneStateMonitor = HeadphoneStateMonitor(this)
         val audioEnvironmentGuard = AudioEnvironmentGuard(AndroidAudioEnvironmentSource(this))
         ttsModelManager = TtsModelManager(this, downloadScope = applicationScope)
@@ -329,6 +350,26 @@ class NotiClawApp : Application() {
                         timestamp = timestamp
                     )
                 }
+
+                override suspend fun recordLearningSentence(
+                    sourceText: String,
+                    englishText: String,
+                    keyPhrases: List<String>,
+                    sourcePackage: String,
+                    sourceAppName: String?,
+                    learningSource: String,
+                    timestamp: Long
+                ) {
+                    corpusRepository.recordEarLearningSentence(
+                        sourceText = sourceText,
+                        englishSentence = englishText,
+                        keyPhrases = keyPhrases,
+                        sourcePackage = sourcePackage,
+                        sourceAppName = sourceAppName,
+                        learningSource = learningSource,
+                        timestamp = timestamp
+                    )
+                }
             },
             onLocalModelCold = { warmUpLocalModel(reason = "ear_briefing") },
             egressPolicyProvider = {
@@ -336,7 +377,9 @@ class NotiClawApp : Application() {
                     remoteNetworkAllowed = routingAnalyzer.isRemoteActive,
                     forwardAllowed = forwardConfigStore.config.value.egressAllowed
                 )
-            }
+            },
+            cloudflareConfig = cloudflareRelayConfigStore.config,
+            cloudflareTransport = cloudflareRelayTransport
         )
         earBriefingCoordinator = EarBriefingCoordinator(
             context = this,
@@ -350,6 +393,18 @@ class NotiClawApp : Application() {
             chargeRulesProvider = { forwardConfigStore.config.value.charge },
             onPluginEnabledSync = { enabled ->
                 pluginConfigStore.setPluginEnabled(EarBriefingSinkPlugin.PLUGIN_ID, enabled)
+            },
+            budgetTracker = earLearningBudgetStore,
+            spokenCorpusRecorder = EarSpokenCorpusRecorder { sourceText, englishSentence, keyPhrases, sourcePackage, sourceAppName, learningSource, spokenAtMillis ->
+                corpusRepository.recordEarLearningSentence(
+                    sourceText = sourceText,
+                    englishSentence = englishSentence,
+                    keyPhrases = keyPhrases,
+                    sourcePackage = sourcePackage,
+                    sourceAppName = sourceAppName,
+                    learningSource = learningSource,
+                    timestamp = spokenAtMillis
+                )
             }
         )
         earBriefingCoordinator.startMonitoring()

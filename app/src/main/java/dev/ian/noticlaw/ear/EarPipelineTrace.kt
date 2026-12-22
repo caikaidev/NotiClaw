@@ -9,6 +9,7 @@ enum class EarStage {
     ARRIVAL,
     TRIGGER,
     FILTER,
+    QUOTA,
     QUEUE,
     TRANSLATE,
     PRE_SPEAK,
