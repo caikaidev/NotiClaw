@@ -55,6 +55,8 @@ fun NotiClawNavGraph(navController: NavHostController, openStatusRequests: Int =
             HomeScreen(
                 onNavigateToSettings = { navController.navigate(Routes.settings()) },
                 onNavigateToMonitoredApps = { navController.navigate(Routes.settings("apps")) },
+                onNavigateToForwardSettings = { navController.navigate(Routes.settings("forward")) },
+                onNavigateToModelSettings = { navController.navigate(Routes.settings("model")) },
                 onNavigateToAuditLog = { navController.navigate(Routes.AUDIT_LOG) },
                 onNavigateToCorpus = { navController.navigate(Routes.CORPUS) },
                 onNavigateToStatus = { navController.navigate(Routes.STATUS) },
