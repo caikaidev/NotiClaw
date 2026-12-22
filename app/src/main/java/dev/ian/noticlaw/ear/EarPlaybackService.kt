@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import dev.ian.noticlaw.MainActivity
 import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.R
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dedicated `mediaPlayback` foreground service for Ear Briefing.
@@ -34,26 +36,38 @@ import timber.log.Timber
  * leaving KeepAliveService's existing responsibilities untouched.
  */
 class EarPlaybackService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "event=ear_service_coroutine_error")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private var observeJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as NotiClawApp
+        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
         when (intent?.action) {
             ACTION_STOP_SPEAKING -> {
                 app.earBriefingCoordinator.stopImmediate("notification_stop")
-                return START_NOT_STICKY
+                return if (runningFlag.get()) START_STICKY else START_NOT_STICKY
             }
             ACTION_DISABLE_BRIEFING -> {
                 app.earBriefingCoordinator.setEnabledFromUser(false)
+                if (startedAsForeground && !runningFlag.get()) {
+                    startInForeground(buildNotification(headsetReady = false, speaking = false))
+                }
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
 
         if (!app.earConfigStore.config.value.enabled) {
+            // If Android invoked us via startForegroundService, satisfy startForeground before stopSelf
+            // to prevent Android 12+ ForegroundServiceDidNotStartInTimeException crashes.
+            if (startedAsForeground && !runningFlag.get()) {
+                startInForeground(buildNotification(headsetReady = false, speaking = false))
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -67,6 +81,8 @@ class EarPlaybackService : Service() {
         if (!startInForeground(initial)) {
             return START_NOT_STICKY
         }
+        runningFlag.set(true)
+        Timber.i("event=ear_service_started restarted=%s", intent == null)
 
         if (observeJob?.isActive != true) {
             observeJob = scope.launch {
@@ -91,7 +107,7 @@ class EarPlaybackService : Service() {
                 }
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun startInForeground(notification: Notification): Boolean {
@@ -159,6 +175,7 @@ class EarPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        runningFlag.set(false)
         scope.cancel()
         Timber.i("event=ear_service_destroyed")
         super.onDestroy()
@@ -169,6 +186,11 @@ class EarPlaybackService : Service() {
         private const val NOTIFICATION_ID = 4102
         private const val ACTION_STOP_SPEAKING = "dev.ian.noticlaw.ear.STOP_SPEAKING"
         private const val ACTION_DISABLE_BRIEFING = "dev.ian.noticlaw.ear.DISABLE_BRIEFING"
+        private const val EXTRA_STARTED_AS_FOREGROUND = "dev.ian.noticlaw.ear.STARTED_AS_FOREGROUND"
+        private val runningFlag = AtomicBoolean(false)
+
+        val isRunning: Boolean
+            get() = runningFlag.get()
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -186,8 +208,7 @@ class EarPlaybackService : Service() {
 
         /**
          * Starts or stops the mediaPlayback foreground service to match user preference.
-         * Must be invoked from a foreground user action or resumed activity on Android 15+;
-         * never throws on background start restrictions.
+         * Never throws on background start restrictions.
          */
         fun sync(context: Context, enabled: Boolean) {
             val intent = Intent(context, EarPlaybackService::class.java)
@@ -195,6 +216,10 @@ class EarPlaybackService : Service() {
                 context.stopService(intent)
                 return
             }
+            if (runningFlag.get()) {
+                return
+            }
+            intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (failure: RuntimeException) {

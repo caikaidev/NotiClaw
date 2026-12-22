@@ -26,7 +26,22 @@ class AuditLogViewModel(application: Application) : AndroidViewModel(application
         database = app.database,
         ruleRepository = app.ruleRepository,
         modelManager = app.modelManager,
-        modelEngine = app.localModelEngine
+        modelEngine = app.localModelEngine,
+        earConfigSummary = {
+            val ear = app.earConfigStore.config.value
+            mapOf(
+                "enabled" to ear.enabled.toString(),
+                "sinkPluginActive" to app.isEarBriefingActive.toString(),
+                "briefScope" to ear.briefScope.name,
+                "filterGroupChats" to ear.filterGroupChats.toString(),
+                "announceHiddenContent" to ear.announceHiddenContent.toString(),
+                "onlyHighPriority" to ear.onlyHighPriority.toString(),
+                "onlyWhenLockedOrScreenOff" to ear.onlyWhenLockedOrScreenOff.toString(),
+                "playbackMode" to ear.playbackMode.name,
+                "ttsEngine" to ear.ttsEngine.name,
+                "trustedBluetoothCount" to ear.trustedBluetoothDevices.size.toString()
+            )
+        }
     )
     private val _exportState = MutableStateFlow<SupportBundleExportState>(
         SupportBundleExportState.Idle

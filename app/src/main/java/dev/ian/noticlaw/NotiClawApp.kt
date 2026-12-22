@@ -1,7 +1,11 @@
 package dev.ian.noticlaw
 
+import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
+import android.os.Build
 import android.provider.Telephony
+import androidx.core.content.edit
 import dev.ian.noticlaw.ai.local.AndroidLiteRtEngine
 import dev.ian.noticlaw.ai.local.InferenceScheduler
 import dev.ian.noticlaw.ai.local.LiteRtNotificationAnalyzer
@@ -19,9 +23,14 @@ import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.diagnostics.DiagnosticFileTree
 import dev.ian.noticlaw.domain.action.ActionEngine
 import dev.ian.noticlaw.domain.action.NotificationCanceller
+import dev.ian.noticlaw.domain.analyzer.ActionDirective
 import dev.ian.noticlaw.domain.analyzer.DecisionMerger
+import dev.ian.noticlaw.domain.analyzer.DecisionSource
+import dev.ian.noticlaw.domain.analyzer.NotificationDecision
+import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.analyzer.DeferredModelAnalyzer
 import dev.ian.noticlaw.domain.ear.EarPlaybackMode
+import dev.ian.noticlaw.domain.ear.EarSourcePolicy
 import dev.ian.noticlaw.domain.message.ChargeSmsDetector
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
@@ -56,6 +65,10 @@ import dev.ian.noticlaw.ear.CompositeEarSpeechPlayer
 import dev.ian.noticlaw.ear.EarBriefingCoordinator
 import dev.ian.noticlaw.ear.EarConfigStore
 import dev.ian.noticlaw.ear.EarCorpusCache
+import dev.ian.noticlaw.ear.EarPipelineTrace
+import dev.ian.noticlaw.ear.EarPlaybackService
+import dev.ian.noticlaw.ear.EarStage
+import dev.ian.noticlaw.ear.EarStageOutcome
 import dev.ian.noticlaw.ear.EarSpeechPlayer
 import dev.ian.noticlaw.ear.EarTranslator
 import dev.ian.noticlaw.ear.HeadphoneStateMonitor
@@ -69,19 +82,31 @@ import dev.ian.noticlaw.plugin.PluginRegistry
 import dev.ian.noticlaw.privacy.DataEgressPolicy
 import dev.ian.noticlaw.service.KeepAliveService
 import dev.ian.noticlaw.service.ListenerHealth
+import dev.ian.noticlaw.service.ListenerHealthPolicy
 import dev.ian.noticlaw.service.NotificationProcessor
 import dev.ian.noticlaw.service.ReliabilityConfigStore
+import dev.ian.noticlaw.service.ServiceRecoveryCoordinator
+import dev.ian.noticlaw.ui.utils.PermissionUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
 
 class NotiClawApp : Application() {
-    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val appCoroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "event=unhandled_coroutine_exception")
+    }
+    val applicationScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + appCoroutineExceptionHandler
+    )
+    private var startupListenerCheckJob: Job? = null
 
     lateinit var database: NotiClawDatabase
         private set
@@ -170,16 +195,17 @@ class NotiClawApp : Application() {
             Timber.plant(Timber.DebugTree())
         }
         Timber.plant(DiagnosticFileTree(this))
-        Thread.getDefaultUncaughtExceptionHandler()?.let { existingHandler ->
-            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                Timber.e(
-                    throwable,
-                    "event=uncaught_exception thread=%s",
-                    thread.name
-                )
-                existingHandler.uncaughtException(thread, throwable)
-            }
+        val existingHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            Timber.e(
+                throwable,
+                "event=uncaught_exception thread=%s",
+                thread.name
+            )
+            ServiceRecoveryCoordinator.schedulePostCrashRecovery(this)
+            existingHandler?.uncaughtException(thread, throwable)
         }
+        logPreviousProcessExitIfNew()
 
         ListenerHealth.init(this)
         database = NotiClawDatabase.getInstance(this)
@@ -327,6 +353,9 @@ class NotiClawApp : Application() {
             }
         )
         earBriefingCoordinator.startMonitoring()
+        if (earConfigStore.config.value.enabled) {
+            pluginConfigStore.setPluginEnabled(EarBriefingSinkPlugin.PLUGIN_ID, true)
+        }
         earBriefingSinkPlugin = EarBriefingSinkPlugin(earBriefingCoordinator)
         pluginRegistry = PluginRegistry(
             initialPlugins = listOf(
@@ -434,6 +463,45 @@ class NotiClawApp : Application() {
         }
     }
 
+    /** Ear briefing is on and its sink plugin is enabled. */
+    val isEarBriefingActive: Boolean
+        get() = earConfigStore.config.value.enabled &&
+            pluginRegistry.isPluginEnabled(EarBriefingSinkPlugin.PLUGIN_ID, pluginConfigStore.config.value)
+
+    /** True when a notification from an app outside the monitored list should still reach ear briefing. */
+    fun shouldBriefUnmonitored(packageName: String): Boolean =
+        isEarBriefingActive && EarSourcePolicy.shouldBriefUnmonitored(
+            scope = earConfigStore.config.value.briefScope,
+            packageName = packageName,
+            isSmsSource = isSmsSource(packageName)
+        )
+
+    /**
+     * Sends an unmonitored-app notification straight to ear briefing. It is only read aloud:
+     * no rules, model, dismissal, forwarding, or storage run for it.
+     */
+    fun submitEarOnly(notification: NormalizedNotification) {
+        EarPipelineTrace.record(
+            stage = EarStage.ARRIVAL,
+            outcome = EarStageOutcome.PASS,
+            key = notification.key,
+            reason = "ear_only_unmonitored",
+            detail = "package=${notification.packageName} observation=${notification.observation.status}"
+        )
+        earBriefingCoordinator.submit(notification, EAR_ONLY_DECISION)
+    }
+
+    /** Records why a notification never reached ear briefing; silent while ear briefing is off. */
+    fun traceEarArrival(packageName: String, key: String, outcome: EarStageOutcome, reason: String) {
+        if (!isEarBriefingActive) return
+        EarPipelineTrace.record(
+            stage = EarStage.ARRIVAL,
+            outcome = outcome,
+            key = key,
+            reason = reason,
+            detail = "package=$packageName"
+        )
+    }
     /** True for the SMS broadcast and for the notifications of any system or default messaging app. */
     fun isSmsSource(packageName: String): Boolean {
         val defaultSms = runCatching { Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()
@@ -453,18 +521,93 @@ class NotiClawApp : Application() {
     }
 
     /**
-     * Idempotent: restarts the optional keep-alive service and re-schedules queued
-     * forwards. Listener re-binding is left to the listener and the keep-alive watchdog,
-     * which can tell a lost binding from one that has not connected yet.
+     * Idempotent: restarts configured foreground services, ensures the periodic
+     * recovery watchdog is scheduled, checks listener binding after the startup
+     * grace period, and re-schedules queued forwards.
      */
     fun restoreBackgroundWork() {
         runCatching {
             KeepAliveService.sync(this, reliabilityConfigStore.config.value.keepAliveEnabled)
+            EarPlaybackService.sync(this, earConfigStore.config.value.enabled)
             if (forwardConfigStore.config.value.egressAllowed) {
                 forwardScheduler.ensureRecoveryScheduled()
                 forwardScheduler.recoverNow()
             }
+            ServiceRecoveryCoordinator.ensureWatchdogScheduled(this)
+            scheduleStartupListenerHealthCheck()
         }.onFailure { Timber.w(it, "event=restore_background_work_failed") }
+    }
+
+    private fun scheduleStartupListenerHealthCheck() {
+        if (startupListenerCheckJob?.isActive == true) return
+        if (!PermissionUtils.isNotificationListenerEnabled(this)) return
+        if (ListenerHealth.state.value.connected) return
+        startupListenerCheckJob = applicationScope.launch {
+            delay(ListenerHealthPolicy.STARTUP_GRACE_MILLIS + 1_000L)
+            if (PermissionUtils.isNotificationListenerEnabled(this@NotiClawApp) &&
+                !ListenerHealth.state.value.connected
+            ) {
+                Timber.w("event=startup_listener_not_connected action=request_rebind")
+                ListenerHealth.requestRebind(this@NotiClawApp)
+                delay(ListenerHealthPolicy.REBIND_GRACE_MILLIS + 1_000L)
+                if (PermissionUtils.isNotificationListenerEnabled(this@NotiClawApp) &&
+                    !ListenerHealth.state.value.connected
+                ) {
+                    Timber.w("event=startup_listener_still_disconnected action=force_rebind")
+                    ListenerHealth.forceRebind(this@NotiClawApp)
+                }
+            }
+        }
+    }
+
+    private fun logPreviousProcessExitIfNew() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val activityManager = getSystemService(ActivityManager::class.java) ?: return
+            val latest = activityManager.getHistoricalProcessExitReasons(packageName, 0, 1)
+                .firstOrNull() ?: return
+            val prefs = getSharedPreferences(EXIT_PREFS_NAME, MODE_PRIVATE)
+            val lastLoggedAt = prefs.getLong(KEY_LAST_EXIT_TS, 0L)
+            if (latest.timestamp <= lastLoggedAt) return
+            prefs.edit { putLong(KEY_LAST_EXIT_TS, latest.timestamp) }
+            Timber.w(
+                "event=previous_process_exit reason=%d reasonName=%s status=%d importance=%d pssKb=%d rssKb=%d ts=%d desc=%s",
+                latest.reason,
+                exitReasonName(latest.reason),
+                latest.status,
+                latest.importance,
+                latest.pss,
+                latest.rss,
+                latest.timestamp,
+                latest.description ?: "none"
+            )
+        }.onFailure { Timber.w(it, "event=previous_process_exit_check_failed") }
+    }
+
+    private fun exitReasonName(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_CRASH -> "CRASH"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE"
+        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+        ApplicationExitInfo.REASON_OTHER -> "OTHER"
+        else -> "REASON_$reason"
+    }
+
+    private companion object {
+        val EAR_ONLY_DECISION = NotificationDecision(
+            priority = Priority.NORMAL,
+            summary = null,
+            confidence = 0f,
+            reason = "Not in the monitored list; read aloud by ear briefing only.",
+            source = DecisionSource.DEFAULT,
+            action = ActionDirective.KEEP
+        )
+        const val EXIT_PREFS_NAME = "process_exit_tracker"
+        const val KEY_LAST_EXIT_TS = "last_logged_exit_ts"
     }
 
     override fun onTrimMemory(level: Int) {

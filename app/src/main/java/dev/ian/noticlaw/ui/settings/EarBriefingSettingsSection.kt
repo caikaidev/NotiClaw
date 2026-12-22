@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.domain.ear.EarBriefScope
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
 import dev.ian.noticlaw.domain.ear.EarPlaybackMode
 import dev.ian.noticlaw.domain.ear.EarTtsCatalog
@@ -705,6 +706,41 @@ fun EarBriefingSettingsSection(
     }
 
     SectionCard(title = stringResource(R.string.ear_briefing_filters_section)) {
+        Text(
+            text = stringResource(R.string.ear_briefing_scope_title),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium
+        )
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ear_briefing_scope_selector")
+        ) {
+            val scopes = EarBriefScope.entries
+            scopes.forEachIndexed { index, scope ->
+                val labelRes = when (scope) {
+                    EarBriefScope.MONITORED_ONLY -> R.string.ear_briefing_scope_monitored
+                    EarBriefScope.MONITORED_AND_CHAT_APPS -> R.string.ear_briefing_scope_chat_apps
+                    EarBriefScope.ALL_APPS -> R.string.ear_briefing_scope_all
+                }
+                SegmentedButton(
+                    selected = config.briefScope == scope,
+                    onClick = { onUpdateConfig { it.copy(briefScope = scope) } },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = scopes.size)
+                ) {
+                    Text(stringResource(labelRes))
+                }
+            }
+        }
+        HintText(text = stringResource(R.string.ear_briefing_scope_desc))
+        SwitchRow(
+            title = stringResource(R.string.ear_briefing_hidden_content_title),
+            description = stringResource(R.string.ear_briefing_hidden_content_desc),
+            checked = config.announceHiddenContent,
+            onCheckedChange = { checked ->
+                onUpdateConfig { it.copy(announceHiddenContent = checked) }
+            }
+        )
         SwitchRow(
             title = stringResource(R.string.ear_briefing_only_screen_off_title),
             description = stringResource(R.string.ear_briefing_only_screen_off_desc),

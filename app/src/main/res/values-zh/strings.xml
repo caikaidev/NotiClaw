@@ -507,6 +507,13 @@
     <string name="ear_briefing_only_high_desc">只播报判定为高优先级的消息（扣费类仍通过确定性模板播报）。</string>
     <string name="ear_briefing_filter_groups_title">过滤喧闹群聊</string>
     <string name="ear_briefing_filter_groups_desc">默认静默多人活跃群聊，仅在被 @我 或高优先级时放行。</string>
+    <string name="ear_briefing_scope_title">播报哪些应用</string>
+    <string name="ear_briefing_scope_monitored">仅监控应用</string>
+    <string name="ear_briefing_scope_chat_apps">+聊天应用</string>
+    <string name="ear_briefing_scope_all">全部应用</string>
+    <string name="ear_briefing_scope_desc">微信、QQ、企业微信、钉钉、飞书、Telegram、WhatsApp 和短信即使不在监控列表中也会播报，只朗读，不会被清除或转发。</string>
+    <string name="ear_briefing_hidden_content_title">播报隐藏内容的消息</string>
+    <string name="ear_briefing_hidden_content_desc">应用隐藏消息正文或仅发送图片、语音时，播报“New message from WeChat”而不是静默，不会猜测内容。</string>
     <string name="ear_briefing_mask_amounts_title">扣费播报隐藏金额</string>
     <string name="ear_briefing_mask_amounts_desc">扣费提醒始终使用固定英文模板（不经过 AI）；开启后只播商户不念具体金额。</string>
     <string name="ear_briefing_allow_remote_title">允许远程 AI 兜底翻译</string>

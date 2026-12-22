@@ -1,11 +1,14 @@
 package dev.ian.noticlaw.service
 
+import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.domain.action.NotificationCanceller
 import dev.ian.noticlaw.domain.notification.NotificationExtractor
+import dev.ian.noticlaw.ear.EarStageOutcome
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,7 +18,10 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 class NotiGatewayService : NotificationListenerService() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "event=listener_coroutine_error")
+    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private lateinit var extractor: NotificationExtractor
     private lateinit var processor: NotificationProcessor
 
@@ -41,7 +47,9 @@ class NotiGatewayService : NotificationListenerService() {
         super.onListenerConnected()
         ListenerHealth.onConnected()
         Timber.i("event=listener_connected")
-        (application as NotiClawApp).warmUpLocalModel(reason = "listener_connected")
+        val app = application as NotiClawApp
+        app.restoreBackgroundWork()
+        app.warmUpLocalModel(reason = "listener_connected")
     }
 
     override fun onListenerDisconnected() {
@@ -69,12 +77,14 @@ class NotiGatewayService : NotificationListenerService() {
             Timber.i("event=notification_accepted reason=sms_source package=%s key=%s", sbn.packageName, sbn.key)
         }
         val collectCorpusOnly = !isMonitored && !smsSource && app.corpusRepository.shouldCollectFromUnmonitored()
-        if (!isMonitored && !smsSource && !collectCorpusOnly) {
+        val earOnly = !isMonitored && !smsSource && app.shouldBriefUnmonitored(sbn.packageName)
+        if (!isMonitored && !smsSource && !collectCorpusOnly && !earOnly) {
             Timber.d(
                 "event=notification_skipped reason=unmonitored package=%s key=%s",
                 sbn.packageName,
                 sbn.key
             )
+            app.traceEarArrival(sbn.packageName, sbn.key, EarStageOutcome.SKIP, "unmonitored_package")
             return
         }
 
@@ -90,7 +100,29 @@ class NotiGatewayService : NotificationListenerService() {
             )
         }.getOrNull() ?: return
 
-        if (collectCorpusOnly) {
+        val isGroupSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        if (isGroupSummary && !notification.observation.textAvailable) {
+            app.traceEarArrival(sbn.packageName, sbn.key, EarStageOutcome.SKIP, "empty_group_summary")
+            Timber.d(
+                "event=notification_skipped reason=empty_group_summary package=%s key=%s obs=%s",
+                sbn.packageName,
+                sbn.key,
+                notification.observation.status
+            )
+            return
+        }
+
+        if (earOnly) {
+            serviceScope.launch {
+                runCatching { app.submitEarOnly(notification) }
+                    .onFailure {
+                        Timber.w(it, "event=ear_only_submit_failed package=%s key=%s", sbn.packageName, sbn.key)
+                    }
+            }
+        }
+
+        if (collectCorpusOnly || earOnly) {
+            if (!collectCorpusOnly) return
             Timber.d(
                 "event=notification_skipped reason=unmonitored corpusOnly=true package=%s key=%s",
                 sbn.packageName,
@@ -114,6 +146,7 @@ class NotiGatewayService : NotificationListenerService() {
             return
         }
 
+        app.traceEarArrival(sbn.packageName, sbn.key, EarStageOutcome.PASS, "full_pipeline")
         val job = serviceScope.launch {
             runCatching {
                 processor.process(notification)

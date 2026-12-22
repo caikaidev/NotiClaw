@@ -99,7 +99,7 @@ class EarBriefingScriptPlannerTest {
     }
 
     @Test
-    fun normalPriorityColdLocalModelSkipsInsteadOfFallingBackToChinese() = runTest {
+    fun normalPriorityColdLocalModelSpeaksEnglishNoticeInsteadOfStayingSilent() = runTest {
         val translator = EarTranslator(
             localEngine = FakeEngine(isReady = true, isLoaded = false),
             inferenceScheduler = InferenceScheduler(),
@@ -110,7 +110,7 @@ class EarBriefingScriptPlannerTest {
         val item = queuedItem(body = "明天下午两点在会议室开项目例会")
         val config = EarBriefingConfig(
             enabled = true,
-            playbackMode = EarPlaybackMode.ENGLISH_ONLY
+            playbackMode = EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH
         )
 
         val planned = EarBriefingScriptPlanner.prepare(
@@ -118,9 +118,68 @@ class EarBriefingScriptPlannerTest {
             translator = translator,
             latestConfigProvider = { config }
         )
-        assertNull("Normal-priority untranslatable Chinese must be skipped, never fallback to Chinese", planned)
+        assertNotNull("Untranslatable messages must still be announced", planned)
+        planned!!
+        assertEquals("L0_TRANSLATION_UNAVAILABLE_NOTICE", planned.sourceName)
+        assertEquals("New message from Alex on WeChat. Translation is unavailable.", planned.script.englishSpeech)
+        assertTrue(EarLanguageGuard.isSafeEnglishSpeech(planned.script.englishSpeech))
+        assertNull("The Chinese original must never be spoken as a fallback", planned.script.chineseHintSpeech)
     }
 
+    @Test
+    fun modelExceptionsAndUnparseableOutputStillProduceEnglishNotice() = runTest {
+        val failures: List<suspend (String) -> String> = listOf(
+            { throw IllegalStateException("LiteRtLmJniException: rendered string does not start with previous") },
+            { "<think>" }
+        )
+        for (onFreeform in failures) {
+            val translator = EarTranslator(
+                localEngine = FakeEngine(onFreeform = onFreeform),
+                inferenceScheduler = InferenceScheduler(),
+                remoteConfig = MutableStateFlow(RemoteAiConfig()),
+                remoteTransport = NoopTransport,
+                corpusCache = EmptyCorpusCache
+            )
+            val planned = EarBriefingScriptPlanner.prepare(
+                item = queuedItem(body = "快递已经放在门口了，记得拿"),
+                translator = translator,
+                latestConfigProvider = { EarBriefingConfig(enabled = true) }
+            )
+            assertNotNull(planned)
+            assertEquals("L0_TRANSLATION_UNAVAILABLE_NOTICE", planned!!.sourceName)
+            assertTrue(EarLanguageGuard.isSafeEnglishSpeech(planned.script.englishSpeech))
+        }
+    }
+
+    @Test
+    fun hiddenContentCandidateSpeaksContentFreeNoticeWithoutCallingModel() = runTest {
+        val translator = EarTranslator(
+            localEngine = FakeEngine(onFreeform = { error("model must not be called") }),
+            inferenceScheduler = InferenceScheduler(),
+            remoteConfig = MutableStateFlow(RemoteAiConfig()),
+            remoteTransport = NoopTransport,
+            corpusCache = EmptyCorpusCache
+        )
+        val notification = testNotification(
+            status = ObservationStatus.REDACTED,
+            packageName = "com.tencent.mm",
+            title = "Alex",
+            body = "你收到了一条消息"
+        )
+        val filtered = EarBriefingFilter.filter(notification, decision(Priority.NORMAL), EarBriefingConfig(enabled = true))
+        val candidate = (filtered as EarFilterOutcome.Accepted).candidate
+        val planned = EarBriefingScriptPlanner.prepare(
+            item = EarQueuedItem(candidate = candidate, enqueuedAtMillis = 1_000L),
+            translator = translator,
+            latestConfigProvider = { EarBriefingConfig(enabled = true) }
+        )
+        assertNotNull(planned)
+        assertEquals(TranslationSource.L0_HIDDEN_CONTENT_NOTICE.name, planned!!.sourceName)
+        assertEquals(
+            "New message from Alex on WeChat. Check your phone for details.",
+            planned.script.englishSpeech
+        )
+    }
     @Test
     fun highPriorityUnavailableTranslationUsesPureEnglishTemplateWithNoChineseHint() = runTest {
         val translator = EarTranslator(

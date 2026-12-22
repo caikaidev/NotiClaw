@@ -6,6 +6,7 @@ import dev.ian.noticlaw.ai.remote.ChatCompletionRequest
 import dev.ian.noticlaw.ai.remote.ChatCompletionTransport
 import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
+import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.corpus.ChineseCorpusProcessor
 import dev.ian.noticlaw.domain.ear.EarBriefingCandidate
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
@@ -29,6 +30,7 @@ enum class TranslationSource {
     L0_MEMORY_CACHE,
     L0_CORPUS_CACHE,
     L0_TRUNCATED_FALLBACK,
+    L0_HIDDEN_CONTENT_NOTICE,
     L1_LOCAL_MODEL,
     L1_LOCAL_TRUNCATED_COMPLETION,
     L2_REMOTE_MODEL,
@@ -129,6 +131,21 @@ class EarTranslator(
                     )
                 )
             }
+        }
+
+        if (candidate.contentHidden) {
+            return EarTranslationOutcome.Translated(
+                EarTranslationResult(
+                    englishText = EarTemplateFormatter.formatHiddenContentNotice(
+                        packageName = candidate.packageName,
+                        appLabel = candidate.appName,
+                        sender = candidate.sender,
+                        isHighPriority = candidate.priority == Priority.HIGH
+                    ),
+                    source = TranslationSource.L0_HIDDEN_CONTENT_NOTICE,
+                    hasBuiltInLeadIn = true
+                )
+            )
         }
 
         val sanitized = candidate.sanitizedText.trim()

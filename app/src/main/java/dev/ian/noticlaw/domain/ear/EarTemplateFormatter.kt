@@ -203,6 +203,24 @@ object EarTemplateFormatter {
     }
 
     /**
+     * Content-free notice for notifications whose app hides the message text (or sends only
+     * media). Never guesses at content.
+     */
+    fun formatHiddenContentNotice(
+        packageName: String,
+        appLabel: String?,
+        sender: String?,
+        isHighPriority: Boolean = false
+    ): String {
+        val source = buildSourcePhrase(packageName, appLabel, sender)
+        val prefix = if (isHighPriority) "Important message" else "New message"
+        return if (source != null) {
+            "$prefix from $source. Check your phone for details."
+        } else {
+            "$prefix received. Check your phone for details."
+        }
+    }
+    /**
      * Deterministic, zero-latency English-only fallback for truncated notifications when the
      * local AI model is cold, timed out, or unavailable.
      *

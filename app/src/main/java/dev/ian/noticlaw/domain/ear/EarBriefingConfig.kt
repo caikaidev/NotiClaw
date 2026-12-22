@@ -99,6 +99,9 @@ data class EarBriefingConfig(
     val onlyWhenLockedOrScreenOff: Boolean = true,
     val onlyHighPriority: Boolean = false,
     val filterGroupChats: Boolean = true,
+    val briefScope: EarBriefScope = EarBriefScope.MONITORED_AND_CHAT_APPS,
+    /** Speak a content-free notice ("New message from WeChat") when an app hides message text. */
+    val announceHiddenContent: Boolean = true,
     val maskChargeAmounts: Boolean = false,
     val allowRemoteTranslation: Boolean = false,
     val speechRate: Float = DEFAULT_SPEECH_RATE,

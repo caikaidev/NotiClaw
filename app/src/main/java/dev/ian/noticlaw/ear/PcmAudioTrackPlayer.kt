@@ -13,8 +13,12 @@ import kotlin.math.max
  * deterministic 300ms Bluetooth A2DP wake-up lead-in silence and <10ms headphone-unplug stop.
  */
 class PcmAudioTrackPlayer {
+    private val stateLock = Any()
     private val activeTrack = AtomicReference<AudioTrack?>(null)
     private val stopped = AtomicBoolean(false)
+    @Volatile
+    private var writeInFlight = false
+    private var pendingReleaseTrack: AudioTrack? = null
 
     fun beginSession(
         sampleRate: Int,
@@ -69,7 +73,8 @@ class PcmAudioTrackPlayer {
             !stopped.get()
         }.onFailure {
             Timber.w(it, "event=ear_audiotrack_play_failed")
-            releaseTrack(track)
+            activeTrack.compareAndSet(track, null)
+            releaseTrackSafely(track)
         }.getOrDefault(false)
     }
 
@@ -92,13 +97,7 @@ class PcmAudioTrackPlayer {
                 return false
             }
             val count = minOf(sliceSize, samples.size - offset)
-            val written = runCatching {
-                track.write(samples, offset, count, AudioTrack.WRITE_BLOCKING)
-            }.getOrElse { failure ->
-                Timber.w(failure, "event=ear_audiotrack_write_failed")
-                stopImmediate()
-                return false
-            }
+            val written = writeSliceGuarded(track, samples, offset, count)
             if (written < 0) {
                 Timber.w("event=ear_audiotrack_write_error code=%d", written)
                 stopImmediate()
@@ -109,6 +108,42 @@ class PcmAudioTrackPlayer {
         return !stopped.get() && shouldContinue()
     }
 
+    private fun writeSliceGuarded(
+        track: AudioTrack,
+        samples: FloatArray,
+        offset: Int,
+        count: Int
+    ): Int {
+        synchronized(stateLock) {
+            if (stopped.get() || activeTrack.get() !== track) {
+                return AudioTrack.ERROR_INVALID_OPERATION
+            }
+            writeInFlight = true
+        }
+        return try {
+            runCatching {
+                track.write(samples, offset, count, AudioTrack.WRITE_BLOCKING)
+            }.getOrElse { failure ->
+                Timber.w(failure, "event=ear_audiotrack_write_failed")
+                AudioTrack.ERROR
+            }
+        } finally {
+            val toRelease = synchronized(stateLock) {
+                writeInFlight = false
+                val pending = pendingReleaseTrack
+                if (pending === track) {
+                    pendingReleaseTrack = null
+                    pending
+                } else {
+                    null
+                }
+            }
+            if (toRelease != null) {
+                runCatching { toRelease.release() }
+            }
+        }
+    }
+
     fun finishSession() {
         val track = activeTrack.getAndSet(null) ?: return
         runCatching {
@@ -117,20 +152,22 @@ class PcmAudioTrackPlayer {
                 track.stop()
             }
         }
-        runCatching { track.release() }
+        releaseTrackSafely(track)
     }
 
     /**
      * Immediately halts AudioTrack output (<10ms) and flushes queued PCM buffers.
      * Safe to invoke from any thread (AudioDeviceCallback, BroadcastReceiver, AudioFocusListener).
+     * Defers native [AudioTrack.release] if a blocking write is concurrently unwinding.
      */
     fun stopImmediate() {
         stopped.set(true)
         val track = activeTrack.getAndSet(null) ?: return
-        releaseTrack(track)
+        haltTrackOutput(track)
+        releaseTrackSafely(track)
     }
 
-    private fun releaseTrack(track: AudioTrack) {
+    private fun haltTrackOutput(track: AudioTrack) {
         runCatching {
             if (track.state == AudioTrack.STATE_INITIALIZED) {
                 track.pause()
@@ -138,7 +175,20 @@ class PcmAudioTrackPlayer {
                 track.stop()
             }
         }
-        runCatching { track.release() }
+    }
+
+    private fun releaseTrackSafely(track: AudioTrack) {
+        val releaseNow = synchronized(stateLock) {
+            if (writeInFlight) {
+                pendingReleaseTrack = track
+                false
+            } else {
+                true
+            }
+        }
+        if (releaseNow) {
+            runCatching { track.release() }
+        }
     }
 
     companion object {

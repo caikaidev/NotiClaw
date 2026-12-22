@@ -508,6 +508,13 @@
     <string name="ear_briefing_only_high_desc">Speak only messages marked high priority (charge alerts still announce via deterministic templates).</string>
     <string name="ear_briefing_filter_groups_title">Skip noisy group chats</string>
     <string name="ear_briefing_filter_groups_desc">Silence multi-sender group chats unless you are mentioned or the message is high priority.</string>
+    <string name="ear_briefing_scope_title">Apps to read aloud</string>
+    <string name="ear_briefing_scope_monitored">Monitored</string>
+    <string name="ear_briefing_scope_chat_apps">+ Chat apps</string>
+    <string name="ear_briefing_scope_all">All apps</string>
+    <string name="ear_briefing_scope_desc">Chat apps such as WeChat, QQ, WeCom, DingTalk, Feishu, Telegram, WhatsApp and SMS are read aloud even when they are not in the monitored list. They are only read, never dismissed or forwarded.</string>
+    <string name="ear_briefing_hidden_content_title">Announce hidden messages</string>
+    <string name="ear_briefing_hidden_content_desc">When an app hides message text or sends only a photo or voice note, say \"New message from WeChat\" instead of staying silent. Nothing is guessed.</string>
     <string name="ear_briefing_mask_amounts_title">Hide amounts in charge alerts</string>
     <string name="ear_briefing_mask_amounts_desc">Charge notices always use fixed English templates (never AI). Enable this to omit exact yuan amounts.</string>
     <string name="ear_briefing_allow_remote_title">Allow remote AI fallback</string>

@@ -3,6 +3,7 @@ package dev.ian.noticlaw.ear
 import android.content.Context
 import androidx.core.content.edit
 import dev.ian.noticlaw.domain.ear.ConnectedHeadphone
+import dev.ian.noticlaw.domain.ear.EarBriefScope
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
 import dev.ian.noticlaw.domain.ear.EarPlaybackMode
 import dev.ian.noticlaw.domain.ear.EarTtsCatalog
@@ -66,6 +67,8 @@ class EarConfigStore(context: Context) {
             putBoolean(KEY_ONLY_LOCKED_OR_SCREEN_OFF, config.onlyWhenLockedOrScreenOff)
             putBoolean(KEY_ONLY_HIGH_PRIORITY, config.onlyHighPriority)
             putBoolean(KEY_FILTER_GROUP_CHATS, config.filterGroupChats)
+            putString(KEY_BRIEF_SCOPE, config.briefScope.name)
+            putBoolean(KEY_ANNOUNCE_HIDDEN_CONTENT, config.announceHiddenContent)
             putBoolean(KEY_MASK_CHARGE_AMOUNTS, config.maskChargeAmounts)
             putBoolean(KEY_ALLOW_REMOTE_TRANSLATION, config.allowRemoteTranslation)
             putFloat(KEY_SPEECH_RATE, config.speechRate)
@@ -82,6 +85,9 @@ class EarConfigStore(context: Context) {
         val engineName = preferences.getString(KEY_TTS_ENGINE, EarTtsEnginePreference.SHERPA_LIGHT.name)
         val engine = EarTtsEnginePreference.entries.firstOrNull { it.name == engineName }
             ?: EarTtsEnginePreference.SHERPA_LIGHT
+        val scopeName = preferences.getString(KEY_BRIEF_SCOPE, null)
+        val scope = EarBriefScope.entries.firstOrNull { it.name == scopeName }
+            ?: EarBriefScope.MONITORED_AND_CHAT_APPS
         val trusted = preferences.getStringSet(KEY_TRUSTED_BT_DEVICES, emptySet())
             .orEmpty()
             .map(ConnectedHeadphone::normalizeDeviceName)
@@ -103,6 +109,8 @@ class EarConfigStore(context: Context) {
                 onlyWhenLockedOrScreenOff = preferences.getBoolean(KEY_ONLY_LOCKED_OR_SCREEN_OFF, true),
                 onlyHighPriority = preferences.getBoolean(KEY_ONLY_HIGH_PRIORITY, false),
                 filterGroupChats = preferences.getBoolean(KEY_FILTER_GROUP_CHATS, true),
+                briefScope = scope,
+                announceHiddenContent = preferences.getBoolean(KEY_ANNOUNCE_HIDDEN_CONTENT, true),
                 maskChargeAmounts = preferences.getBoolean(KEY_MASK_CHARGE_AMOUNTS, false),
                 allowRemoteTranslation = preferences.getBoolean(KEY_ALLOW_REMOTE_TRANSLATION, false),
                 speechRate = preferences.getFloat(KEY_SPEECH_RATE, EarBriefingConfig.DEFAULT_SPEECH_RATE),
@@ -136,6 +144,8 @@ class EarConfigStore(context: Context) {
         private const val KEY_ONLY_LOCKED_OR_SCREEN_OFF = "only_locked_or_screen_off"
         private const val KEY_ONLY_HIGH_PRIORITY = "only_high_priority"
         private const val KEY_FILTER_GROUP_CHATS = "filter_group_chats"
+        private const val KEY_BRIEF_SCOPE = "brief_scope"
+        private const val KEY_ANNOUNCE_HIDDEN_CONTENT = "announce_hidden_content"
         private const val KEY_MASK_CHARGE_AMOUNTS = "mask_charge_amounts"
         private const val KEY_ALLOW_REMOTE_TRANSLATION = "allow_remote_translation"
         private const val KEY_SPEECH_RATE = "speech_rate"

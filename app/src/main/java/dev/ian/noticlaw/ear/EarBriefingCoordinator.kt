@@ -1,6 +1,7 @@
 package dev.ian.noticlaw.ear
 
 import android.content.Context
+import android.os.SystemClock
 import dev.ian.noticlaw.domain.analyzer.NotificationDecision
 import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
@@ -99,13 +100,16 @@ class EarBriefingCoordinator(
         notification: NormalizedNotification,
         decision: NotificationDecision
     ): EarSubmitResult {
+        val key = notification.key
         val config = configStore.config.value
         val trigger = evaluateTrigger(config, verifyRoute = false)
         if (trigger is EarTriggerDecision.Skip) {
-            Timber.d(
-                "event=ear_skipped_trigger key=%s reason=%s",
-                notification.key,
-                trigger.reason
+            EarPipelineTrace.record(
+                stage = EarStage.TRIGGER,
+                outcome = EarStageOutcome.SKIP,
+                key = key,
+                reason = trigger.reason.name,
+                detail = "phase=submit package=${notification.packageName}"
             )
             return EarSubmitResult.Skipped(trigger.reason.name.lowercase())
         }
@@ -117,29 +121,38 @@ class EarBriefingCoordinator(
             chargeRules = chargeRulesProvider()
         )
         if (filtered is EarFilterOutcome.Rejected) {
-            Timber.d(
-                "event=ear_skipped_filter key=%s reason=%s",
-                notification.key,
-                filtered.reason
+            EarPipelineTrace.record(
+                stage = EarStage.FILTER,
+                outcome = EarStageOutcome.SKIP,
+                key = key,
+                reason = filtered.reason.name,
+                detail = "package=${notification.packageName} observation=${notification.observation.status} " +
+                    "priority=${decision.priority} groupFilter=${config.filterGroupChats}"
             )
             return EarSubmitResult.Skipped(filtered.reason.name.lowercase())
         }
 
         val candidate = (filtered as EarFilterOutcome.Accepted).candidate
+        EarPipelineTrace.record(
+            stage = EarStage.FILTER,
+            outcome = EarStageOutcome.PASS,
+            key = key,
+            detail = "package=${notification.packageName} observation=${notification.observation.status} " +
+                "priority=${candidate.priority} hidden=${candidate.contentHidden} " +
+                "truncated=${candidate.truncation.isTruncated} charge=${candidate.chargeAlert != null}"
+        )
         return when (val enqueued = queue.enqueue(candidate, maxPerMinute = config.maxPerMinute)) {
             is EarEnqueueResult.Dropped -> {
-                Timber.d(
-                    "event=ear_dropped_queue key=%s reason=%s",
-                    notification.key,
-                    enqueued.reason
-                )
+                EarPipelineTrace.record(EarStage.QUEUE, EarStageOutcome.SKIP, key, enqueued.reason.name)
                 EarSubmitResult.Skipped(enqueued.reason.name.lowercase())
             }
             is EarEnqueueResult.Enqueued -> {
+                EarPipelineTrace.record(EarStage.QUEUE, EarStageOutcome.PASS, key, "enqueued")
                 scheduleDrain()
                 EarSubmitResult.Queued
             }
             is EarEnqueueResult.CoalescedBurst -> {
+                EarPipelineTrace.record(EarStage.QUEUE, EarStageOutcome.PASS, key, "coalesced_burst")
                 scheduleDrain()
                 EarSubmitResult.CoalescedBurst
             }
@@ -158,75 +171,100 @@ class EarBriefingCoordinator(
     private suspend fun drainQueue() {
         while (true) {
             val item = queue.pollNextValid() ?: break
-            val initialConfig = configStore.config.value
-            val preTranslateTrigger = evaluateTrigger(initialConfig, verifyRoute = false)
-            if (preTranslateTrigger is EarTriggerDecision.Skip) {
-                Timber.d(
-                    "event=ear_discarded_before_translate key=%s reason=%s",
-                    item.candidate.notificationKey,
-                    preTranslateTrigger.reason
-                )
-                // Do not re-queue stale items when media/call/nav/screen-on takes over.
-                continue
-            }
-
-            val planned = EarBriefingScriptPlanner.prepare(
-                item = item,
-                translator = translator,
-                latestConfigProvider = { configStore.config.value }
-            ) ?: continue
-
-            // Re-verify headphones (including API 33+ audio route), screen, and audio/video state
-            // immediately before speaking so we never leak to speakers or talk over active media.
-            val speakConfig = configStore.config.value
-            val preSpeakTrigger = evaluateTrigger(speakConfig, verifyRoute = true)
-            if (preSpeakTrigger is EarTriggerDecision.Skip) {
-                Timber.i(
-                    "event=ear_discarded_before_speak key=%s reason=%s",
-                    item.candidate.notificationKey,
-                    preSpeakTrigger.reason
-                )
-                continue
-            }
-
-            // Re-enforce playback mode right before playback in case user toggled ENGLISH_ONLY
-            // between translation completion and audio route verification.
-            val finalScript = EarLanguageGuard.enforcePlaybackMode(
-                script = planned.script,
-                mode = speakConfig.playbackMode
-            )
-            if (finalScript == null) {
-                Timber.w(
-                    "event=ear_blocked_non_english_speech key=%s source=%s mode=%s",
-                    item.candidate.notificationKey,
-                    planned.sourceName,
-                    speakConfig.playbackMode
-                )
-                continue
-            }
-
-            _isSpeaking.value = true
             try {
-                val spoken = ttsPlayer.speakBriefing(
-                    script = finalScript,
-                    speechRate = speakConfig.speechRate,
-                    verifyStillAllowed = {
-                        evaluateTrigger(configStore.config.value, verifyRoute = true) is EarTriggerDecision.Allow
-                    }
-                )
-                Timber.i(
-                    "event=ear_briefing_finished key=%s spoken=%s source=%s mode=%s",
-                    item.candidate.notificationKey,
-                    spoken,
-                    planned.sourceName,
-                    speakConfig.playbackMode
-                )
-            } finally {
+                speakQueuedItem(item)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
                 _isSpeaking.value = false
+                Timber.e(failure, "event=ear_item_failed key=%s", item.candidate.notificationKey)
+                EarPipelineTrace.record(
+                    stage = EarStage.PLAYBACK,
+                    outcome = EarStageOutcome.FAIL,
+                    key = item.candidate.notificationKey,
+                    reason = "exception",
+                    detail = failure.javaClass.simpleName
+                )
             }
         }
     }
 
+    private suspend fun speakQueuedItem(item: EarQueuedItem) {
+        val key = item.candidate.notificationKey
+        val initialConfig = configStore.config.value
+        val preTranslateTrigger = evaluateTrigger(initialConfig, verifyRoute = false)
+        if (preTranslateTrigger is EarTriggerDecision.Skip) {
+            // Do not re-queue stale items when media/call/nav/screen-on takes over.
+            EarPipelineTrace.record(
+                stage = EarStage.TRIGGER,
+                outcome = EarStageOutcome.SKIP,
+                key = key,
+                reason = preTranslateTrigger.reason.name,
+                detail = "phase=before_translate"
+            )
+            return
+        }
+
+        val planned = EarBriefingScriptPlanner.prepare(
+            item = item,
+            translator = translator,
+            latestConfigProvider = { configStore.config.value }
+        ) ?: return
+
+        // Re-verify headphones (including API 33+ audio route), screen, and audio/video state
+        // immediately before speaking so we never leak to speakers or talk over active media.
+        val speakConfig = configStore.config.value
+        val preSpeakTrigger = evaluateTrigger(speakConfig, verifyRoute = true)
+        if (preSpeakTrigger is EarTriggerDecision.Skip) {
+            EarPipelineTrace.record(
+                stage = EarStage.PRE_SPEAK,
+                outcome = EarStageOutcome.SKIP,
+                key = key,
+                reason = preSpeakTrigger.reason.name,
+                detail = "source=${planned.sourceName}"
+            )
+            return
+        }
+
+        // Re-enforce playback mode right before playback in case user toggled ENGLISH_ONLY
+        // between translation completion and audio route verification.
+        val finalScript = EarLanguageGuard.enforcePlaybackMode(
+            script = planned.script,
+            mode = speakConfig.playbackMode
+        )
+        if (finalScript == null) {
+            EarPipelineTrace.record(
+                stage = EarStage.PRE_SPEAK,
+                outcome = EarStageOutcome.FAIL,
+                key = key,
+                reason = "blocked_non_english",
+                detail = "source=${planned.sourceName} mode=${speakConfig.playbackMode}"
+            )
+            return
+        }
+
+        _isSpeaking.value = true
+        try {
+            val startedAt = SystemClock.elapsedRealtime()
+            val spoken = ttsPlayer.speakBriefing(
+                script = finalScript,
+                speechRate = speakConfig.speechRate,
+                verifyStillAllowed = {
+                    evaluateTrigger(configStore.config.value, verifyRoute = true) is EarTriggerDecision.Allow
+                }
+            )
+            EarPipelineTrace.record(
+                stage = EarStage.PLAYBACK,
+                outcome = if (spoken) EarStageOutcome.PASS else EarStageOutcome.FAIL,
+                key = key,
+                reason = if (spoken) "spoken" else "not_spoken",
+                detail = "source=${planned.sourceName} engine=${speakConfig.ttsEngine} " +
+                    "mode=${speakConfig.playbackMode} durationMs=${SystemClock.elapsedRealtime() - startedAt}"
+            )
+        } finally {
+            _isSpeaking.value = false
+        }
+    }
     private fun evaluateTrigger(
         config: EarBriefingConfig,
         verifyRoute: Boolean
@@ -278,6 +316,12 @@ internal object EarBriefingScriptPlanner {
             isDeterministicAlert = true
             hasBuiltInLeadIn = true
             sourceName = "L0_BURST_SUMMARY"
+            EarPipelineTrace.record(
+                stage = EarStage.TRANSLATE,
+                outcome = EarStageOutcome.PASS,
+                key = item.candidate.notificationKey,
+                reason = sourceName
+            )
         } else {
             val outcome = try {
                 translator.translateWithOutcome(item.candidate, initialConfig)
@@ -294,35 +338,35 @@ internal object EarBriefingScriptPlanner {
                     isDeterministicAlert = outcome.result.isDeterministicAlert
                     hasBuiltInLeadIn = outcome.result.hasBuiltInLeadIn
                     sourceName = outcome.result.source.name
+                    val degraded = outcome.result.source == TranslationSource.L0_TRUNCATED_FALLBACK
+                    EarPipelineTrace.record(
+                        stage = EarStage.TRANSLATE,
+                        outcome = if (degraded) EarStageOutcome.FALLBACK else EarStageOutcome.PASS,
+                        key = item.candidate.notificationKey,
+                        reason = outcome.result.source.name
+                    )
                 }
                 is EarTranslationOutcome.Unavailable -> {
-                    val latestMode = latestConfigProvider().playbackMode
-                    if (item.candidate.priority == Priority.HIGH) {
-                        englishText = EarTemplateFormatter.formatTranslationUnavailableNotice(
-                            packageName = item.candidate.packageName,
-                            appLabel = item.candidate.appName,
-                            sender = item.candidate.sender,
-                            isHighPriority = true
-                        )
-                        isDeterministicAlert = false
-                        hasBuiltInLeadIn = true
-                        suppressChineseHint = true
-                        sourceName = "L0_TRANSLATION_UNAVAILABLE_NOTICE"
-                        Timber.i(
-                            "event=ear_translation_unavailable_template key=%s reason=%s mode=%s",
-                            item.candidate.notificationKey,
-                            outcome.reason,
-                            latestMode
-                        )
-                    } else {
-                        Timber.i(
-                            "event=ear_skipped_translation_unavailable key=%s reason=%s mode=%s",
-                            item.candidate.notificationKey,
-                            outcome.reason,
-                            latestMode
-                        )
-                        return null
-                    }
+                    // Never go silent and never fall back to the Chinese original: speak a
+                    // deterministic English notice so the listener still learns a message arrived.
+                    englishText = EarTemplateFormatter.formatTranslationUnavailableNotice(
+                        packageName = item.candidate.packageName,
+                        appLabel = item.candidate.appName,
+                        sender = item.candidate.sender,
+                        isHighPriority = item.candidate.priority == Priority.HIGH
+                    )
+                    isDeterministicAlert = false
+                    hasBuiltInLeadIn = true
+                    suppressChineseHint = true
+                    sourceName = "L0_TRANSLATION_UNAVAILABLE_NOTICE"
+                    EarPipelineTrace.record(
+                        stage = EarStage.TRANSLATE,
+                        outcome = EarStageOutcome.FALLBACK,
+                        key = item.candidate.notificationKey,
+                        reason = outcome.reason.name,
+                        detail = "template=translation_unavailable priority=${item.candidate.priority} " +
+                            "mode=${latestConfigProvider().playbackMode}"
+                    )
                 }
             }
         }
@@ -344,11 +388,12 @@ internal object EarBriefingScriptPlanner {
             mode = latestConfig.playbackMode
         )
         if (safeScript == null) {
-            Timber.w(
-                "event=ear_blocked_non_english_speech key=%s source=%s mode=%s",
-                item.candidate.notificationKey,
-                sourceName,
-                latestConfig.playbackMode
+            EarPipelineTrace.record(
+                stage = EarStage.TRANSLATE,
+                outcome = EarStageOutcome.FAIL,
+                key = item.candidate.notificationKey,
+                reason = "blocked_non_english",
+                detail = "source=$sourceName mode=${latestConfig.playbackMode}"
             )
             return null
         }
