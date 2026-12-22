@@ -1,6 +1,7 @@
 package dev.ian.noticlaw.ui.settings
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ian.noticlaw.NotiClawApp
@@ -13,8 +14,11 @@ import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.data.local.PackageStat
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
 import dev.ian.noticlaw.domain.ear.HeadphoneConnectionState
+import dev.ian.noticlaw.domain.ear.TtsModelTier
 import dev.ian.noticlaw.domain.rules.RuleConfiguration
 import dev.ian.noticlaw.ear.TtsEngineStatus
+import dev.ian.noticlaw.ear.TtsPackInstallState
+import dev.ian.noticlaw.ear.TtsTestResult
 import dev.ian.noticlaw.forward.ForwardConfig
 import dev.ian.noticlaw.forward.ForwardMessage
 import dev.ian.noticlaw.forward.ForwardSendResult
@@ -84,6 +88,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val earBriefingConfig: StateFlow<EarBriefingConfig> = app.earConfigStore.config
     val headphoneState: StateFlow<HeadphoneConnectionState> = app.headphoneStateMonitor.state
     val earTtsStatus: StateFlow<TtsEngineStatus> = app.earTtsPlayer.status
+    val earTtsPackStates: StateFlow<Map<TtsModelTier, TtsPackInstallState>> =
+        app.ttsModelManager.packStates
     val earTtsTestState: StateFlow<EarTtsTestState> = _earTtsTestState.asStateFlow()
     val plugins: StateFlow<List<PluginDescriptor>> = app.pluginConfigStore.config
         .map { config -> app.pluginRegistry.descriptors(config) }
@@ -327,12 +333,39 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _earTtsTestState.value = EarTtsTestState.Speaking
             val rate = app.earConfigStore.config.value.speechRate
-            val ok = app.earTtsPlayer.speakTestSample(rate)
-            _earTtsTestState.value = if (ok) {
-                EarTtsTestState.Success
+            val result = app.earTtsPlayer.speakTestSampleDetailed(rate)
+            _earTtsTestState.value = if (result.success) {
+                EarTtsTestState.Success(result)
             } else {
-                EarTtsTestState.Failure
+                EarTtsTestState.Failure(result.errorReason)
             }
+        }
+    }
+
+    fun downloadTtsVoicePack(tier: TtsModelTier) {
+        viewModelScope.launch {
+            app.ttsModelManager.downloadVoicePack(tier)
+            app.earTtsPlayer.refreshStatus()
+        }
+    }
+
+    fun importTtsVoicePack(tier: TtsModelTier, uri: Uri) {
+        viewModelScope.launch {
+            if (app.sherpaTtsEngine.currentLoadedTier == tier) {
+                app.sherpaTtsEngine.release("reimport")
+            }
+            app.ttsModelManager.importVoicePack(tier, uri)
+            app.earTtsPlayer.refreshStatus()
+        }
+    }
+
+    fun deleteTtsVoicePack(tier: TtsModelTier) {
+        viewModelScope.launch {
+            if (app.sherpaTtsEngine.currentLoadedTier == tier) {
+                app.sherpaTtsEngine.release("pack_deleted")
+            }
+            app.ttsModelManager.deleteVoicePack(tier)
+            app.earTtsPlayer.refreshStatus()
         }
     }
 
@@ -395,8 +428,8 @@ sealed interface ForwardTestState {
 sealed interface EarTtsTestState {
     data object Idle : EarTtsTestState
     data object Speaking : EarTtsTestState
-    data object Success : EarTtsTestState
-    data object Failure : EarTtsTestState
+    data class Success(val result: TtsTestResult) : EarTtsTestState
+    data class Failure(val reason: String? = null) : EarTtsTestState
 }
 
 private const val NANOS_PER_MILLISECOND = 1_000_000L

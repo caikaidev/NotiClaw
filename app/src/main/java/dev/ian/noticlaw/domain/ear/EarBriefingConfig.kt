@@ -8,6 +8,23 @@ enum class EarPlaybackMode {
     ENGLISH_THEN_BRIEF_ZH
 }
 
+enum class EarTtsEnginePreference {
+    /** Default on-device neural TTS: KittenTTS Nano v0.8 INT8 via sherpa-onnx. */
+    SHERPA_LIGHT,
+
+    /** Optional flagship neural TTS: Kokoro-82M INT8 via sherpa-onnx. */
+    SHERPA_FLAGSHIP,
+
+    /** Fallback Android system offline TextToSpeech engine. */
+    SYSTEM;
+
+    fun toModelTier(): TtsModelTier? = when (this) {
+        SHERPA_LIGHT -> TtsModelTier.LIGHTWEIGHT
+        SHERPA_FLAGSHIP -> TtsModelTier.FLAGSHIP
+        SYSTEM -> null
+    }
+}
+
 enum class HeadphoneKind {
     WIRED,
     BLUETOOTH
@@ -76,6 +93,9 @@ enum class AudioEnvironmentStatus {
 data class EarBriefingConfig(
     val enabled: Boolean = false,
     val playbackMode: EarPlaybackMode = EarPlaybackMode.ENGLISH_ONLY,
+    val ttsEngine: EarTtsEnginePreference = EarTtsEnginePreference.SHERPA_LIGHT,
+    val ttsLightSpeakerId: Int = EarTtsCatalog.LIGHTWEIGHT.defaultSpeakerId,
+    val ttsFlagshipSpeakerId: Int = EarTtsCatalog.FLAGSHIP.defaultSpeakerId,
     val onlyWhenLockedOrScreenOff: Boolean = true,
     val onlyHighPriority: Boolean = false,
     val filterGroupChats: Boolean = true,
@@ -85,6 +105,11 @@ data class EarBriefingConfig(
     val trustedBluetoothDevices: Set<String> = emptySet(),
     val maxPerMinute: Int = DEFAULT_MAX_PER_MINUTE
 ) {
+    fun speakerIdFor(tier: TtsModelTier): Int = when (tier) {
+        TtsModelTier.LIGHTWEIGHT -> ttsLightSpeakerId
+        TtsModelTier.FLAGSHIP -> ttsFlagshipSpeakerId
+    }
+
     companion object {
         const val DEFAULT_SPEECH_RATE = 1.0f
         const val MIN_SPEECH_RATE = 0.75f

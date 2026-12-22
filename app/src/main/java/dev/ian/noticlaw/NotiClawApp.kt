@@ -51,11 +51,15 @@ import dev.ian.noticlaw.forward.WorkManagerForwardScheduler
 import dev.ian.noticlaw.ear.AndroidAudioEnvironmentSource
 import dev.ian.noticlaw.ear.AndroidTtsPlayer
 import dev.ian.noticlaw.ear.AudioEnvironmentGuard
+import dev.ian.noticlaw.ear.CompositeEarSpeechPlayer
 import dev.ian.noticlaw.ear.EarBriefingCoordinator
 import dev.ian.noticlaw.ear.EarConfigStore
 import dev.ian.noticlaw.ear.EarCorpusCache
+import dev.ian.noticlaw.ear.EarSpeechPlayer
 import dev.ian.noticlaw.ear.EarTranslator
 import dev.ian.noticlaw.ear.HeadphoneStateMonitor
+import dev.ian.noticlaw.ear.SherpaOnnxTtsEngine
+import dev.ian.noticlaw.ear.TtsModelManager
 import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
 import dev.ian.noticlaw.plugin.EarBriefingSinkPlugin
 import dev.ian.noticlaw.plugin.ForwardSinkPlugin
@@ -144,7 +148,11 @@ class NotiClawApp : Application() {
         private set
     lateinit var headphoneStateMonitor: HeadphoneStateMonitor
         private set
-    lateinit var earTtsPlayer: AndroidTtsPlayer
+    lateinit var ttsModelManager: TtsModelManager
+        private set
+    lateinit var sherpaTtsEngine: SherpaOnnxTtsEngine
+        private set
+    lateinit var earTtsPlayer: EarSpeechPlayer
         private set
     lateinit var earTranslator: EarTranslator
         private set
@@ -257,7 +265,17 @@ class NotiClawApp : Application() {
         earConfigStore = EarConfigStore(this)
         headphoneStateMonitor = HeadphoneStateMonitor(this)
         val audioEnvironmentGuard = AudioEnvironmentGuard(AndroidAudioEnvironmentSource(this))
-        earTtsPlayer = AndroidTtsPlayer(this)
+        ttsModelManager = TtsModelManager(this)
+        sherpaTtsEngine = SherpaOnnxTtsEngine(scope = applicationScope)
+        val systemTtsPlayer = AndroidTtsPlayer(this)
+        earTtsPlayer = CompositeEarSpeechPlayer(
+            context = this,
+            scope = applicationScope,
+            configStore = earConfigStore,
+            modelManager = ttsModelManager,
+            sherpaEngine = sherpaTtsEngine,
+            systemTtsPlayer = systemTtsPlayer
+        )
         earTranslator = EarTranslator(
             localEngine = localModelEngine,
             inferenceScheduler = inferenceScheduler,
@@ -449,6 +467,12 @@ class NotiClawApp : Application() {
     override fun onTrimMemory(level: Int) {
         Timber.w("event=memory_trim level=%d", level)
         @Suppress("DEPRECATION")
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE && level != TRIM_MEMORY_UI_HIDDEN) {
+            // Always release native TTS first (150-790 MB) to protect the 2.57 GB local LLM
+            // from eviction and avoid 5-15s LLM cold reloads on the next notification.
+            earTtsPlayer.releaseForMemoryPressure("trim_memory_$level")
+        }
+        @Suppress("DEPRECATION")
         if (level >= TRIM_MEMORY_RUNNING_CRITICAL && level != TRIM_MEMORY_UI_HIDDEN) {
             // The loaded model holds on the order of gigabytes; give it back when the
             // system is under real pressure, but keep it across UI_HIDDEN so the next
@@ -461,6 +485,7 @@ class NotiClawApp : Application() {
     @Deprecated("Deprecated in Java")
     override fun onLowMemory() {
         Timber.e("event=low_memory")
+        earTtsPlayer.releaseForMemoryPressure("low_memory")
         applicationScope.launch { localModelEngine.release() }
         super.onLowMemory()
     }

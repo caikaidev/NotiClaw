@@ -28,31 +28,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class TtsQualityLevel {
-    INITIALIZING,
-    GOOGLE_OFFLINE_READY,
-    SYSTEM_OFFLINE_READY,
-    NO_OFFLINE_ENGLISH_VOICE,
-    UNAVAILABLE
-}
-
-data class TtsEngineStatus(
-    val quality: TtsQualityLevel = TtsQualityLevel.INITIALIZING,
-    val enginePackage: String? = null,
-    val engineLabel: String? = null,
-    val googleTtsInstalled: Boolean = false,
-    val usingGoogleTts: Boolean = false,
-    val offlineEnglishVoiceCount: Int = 0,
-    val selectedEnglishVoiceName: String? = null,
-    val offlineChineseAvailable: Boolean = false
-) {
-    val canSpeakOfflineEnglish: Boolean
-        get() = quality == TtsQualityLevel.GOOGLE_OFFLINE_READY ||
-            quality == TtsQualityLevel.SYSTEM_OFFLINE_READY
-}
-
 /**
- * Offline-only Android TextToSpeech player for ear briefings.
+ * Offline-only Android TextToSpeech player for ear briefings (fallback & Chinese-hint channel).
  *
  * Privacy and audio safety invariants:
  * - Strictly selects offline voices (!isNetworkConnectionRequired) and passes
@@ -62,7 +39,7 @@ data class TtsEngineStatus(
  * - Acquires transient audio focus and stops immediately on any focus loss.
  * - Holds a bounded 20s PARTIAL_WAKE_LOCK only while speaking, releasing in finally.
  */
-class AndroidTtsPlayer(context: Context) {
+class AndroidTtsPlayer(context: Context) : EarSpeechPlayer {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val powerManager = appContext.getSystemService(PowerManager::class.java)
@@ -71,7 +48,7 @@ class AndroidTtsPlayer(context: Context) {
     private val speakingFlag = AtomicBoolean(false)
 
     private val _status = MutableStateFlow(TtsEngineStatus())
-    val status: StateFlow<TtsEngineStatus> = _status.asStateFlow()
+    override val status: StateFlow<TtsEngineStatus> = _status.asStateFlow()
 
     @Volatile
     private var tts: TextToSpeech? = null
@@ -85,15 +62,15 @@ class AndroidTtsPlayer(context: Context) {
     @Volatile
     private var selectedChineseVoice: Voice? = null
 
-    val isSpeaking: Boolean
+    override val isSpeaking: Boolean
         get() = speakingFlag.get()
 
-    val speechAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+    override val speechAudioAttributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANT)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
-    fun ensureInitialized() {
+    override fun ensureInitialized() {
         if (tts != null && initDeferred?.isCompleted == true) {
             inspectEngine(tts)
             return
@@ -125,7 +102,7 @@ class AndroidTtsPlayer(context: Context) {
         }
     }
 
-    fun refreshStatus() {
+    override fun refreshStatus() {
         val existing = tts
         if (existing != null && initDeferred?.isCompleted == true) {
             inspectEngine(existing)
@@ -137,7 +114,7 @@ class AndroidTtsPlayer(context: Context) {
     /**
      * Immediately halts all TTS playback (e.g. headphone unplugged, noisy audio, focus loss).
      */
-    fun stop() {
+    override fun stop() {
         speakingFlag.set(false)
         runCatching { tts?.stop() }
         val keys = pendingUtterances.keys.toList()
@@ -146,7 +123,7 @@ class AndroidTtsPlayer(context: Context) {
         }
     }
 
-    suspend fun speakBriefing(
+    override suspend fun speakBriefing(
         script: SpokenBriefingScript,
         speechRate: Float,
         verifyStillAllowed: () -> Boolean
@@ -212,10 +189,45 @@ class AndroidTtsPlayer(context: Context) {
     }
 
     /**
+     * Speaks only the optional brief Chinese meaning when English was already synthesized
+     * by sherpa-onnx. Caller holds audio focus and wake lock.
+     */
+    suspend fun speakChineseHintOnly(
+        chineseHint: String,
+        speechRate: Float,
+        verifyStillAllowed: () -> Boolean
+    ): Boolean = speakMutex.withLock {
+        if (chineseHint.isBlank() || !verifyStillAllowed()) return@withLock false
+        val ready = awaitReady()
+        if (!ready) return@withLock false
+        val engine = tts ?: return@withLock false
+        val zhVoice = selectedChineseVoice ?: return@withLock false
+        speakingFlag.set(true)
+        try {
+            if (!verifyStillAllowed()) return@withLock false
+            engine.setSpeechRate(
+                speechRate.coerceIn(
+                    EarBriefingConfig.MIN_SPEECH_RATE,
+                    EarBriefingConfig.MAX_SPEECH_RATE
+                )
+            )
+            engine.setAudioAttributes(speechAudioAttributes)
+            speakSegment(
+                engine = engine,
+                text = chineseHint,
+                voice = zhVoice,
+                queueMode = TextToSpeech.QUEUE_FLUSH
+            )
+        } finally {
+            speakingFlag.set(false)
+        }
+    }
+
+    /**
      * Foreground user-initiated TTS quality test from the Settings screen.
      * Still enforces offline-only English voice synthesis.
      */
-    suspend fun speakTestSample(speechRate: Float): Boolean = speakMutex.withLock {
+    override suspend fun speakTestSample(speechRate: Float): Boolean = speakMutex.withLock {
         val ready = awaitReady()
         if (!ready) return@withLock false
         val engine = tts ?: return@withLock false
@@ -243,7 +255,13 @@ class AndroidTtsPlayer(context: Context) {
         }
     }
 
-    fun shutdown() {
+    override fun releaseForMemoryPressure(reason: String) {
+        // System TTS runs in a separate OS service process; stop any active playback if needed.
+        if (!isSpeaking) return
+        Timber.i("event=ear_system_tts_trim_noop reason=%s", reason)
+    }
+
+    override fun shutdown() {
         stop()
         runCatching { tts?.shutdown() }
         tts = null

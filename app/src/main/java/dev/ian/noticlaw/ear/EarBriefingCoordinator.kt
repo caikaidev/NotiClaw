@@ -43,7 +43,7 @@ class EarBriefingCoordinator(
     private val audioGuard: AudioEnvironmentGuard,
     private val deviceStateChecker: DeviceStateChecker,
     private val translator: EarTranslator,
-    private val ttsPlayer: AndroidTtsPlayer,
+    private val ttsPlayer: EarSpeechPlayer,
     private val chargeRulesProvider: () -> ChargeRules,
     private val onPluginEnabledSync: (Boolean) -> Unit = {},
     private val queue: EarPlaybackQueue = EarPlaybackQueue()

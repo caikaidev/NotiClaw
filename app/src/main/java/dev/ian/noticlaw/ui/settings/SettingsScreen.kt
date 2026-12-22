@@ -151,6 +151,7 @@ fun SettingsScreen(
     val earBriefingConfig by viewModel.earBriefingConfig.collectAsStateWithLifecycle()
     val headphoneState by viewModel.headphoneState.collectAsStateWithLifecycle()
     val earTtsStatus by viewModel.earTtsStatus.collectAsStateWithLifecycle()
+    val earTtsPackStates by viewModel.earTtsPackStates.collectAsStateWithLifecycle()
     val earTtsTestState by viewModel.earTtsTestState.collectAsStateWithLifecycle()
     val plugins by viewModel.plugins.collectAsStateWithLifecycle()
     val enabledPluginCount = remember(plugins) { plugins.count { it.enabled } }
@@ -270,6 +271,7 @@ fun SettingsScreen(
                             config = earBriefingConfig,
                             headphoneState = headphoneState,
                             ttsStatus = earTtsStatus,
+                            ttsPackStates = earTtsPackStates,
                             ttsTestState = earTtsTestState,
                             remoteAiActive = remoteActive,
                             onToggleEnabled = viewModel::setEarBriefingEnabled,
@@ -277,7 +279,10 @@ fun SettingsScreen(
                             onTrustBluetoothDevice = viewModel::addTrustedBluetoothDevice,
                             onRemoveTrustedBluetoothDevice = viewModel::removeTrustedBluetoothDevice,
                             onRefreshDevicesAndTts = viewModel::refreshEarBriefingStatus,
-                            onTestTts = viewModel::testEarBriefingTts
+                            onTestTts = viewModel::testEarBriefingTts,
+                            onDownloadTtsPack = viewModel::downloadTtsVoicePack,
+                            onImportTtsPack = viewModel::importTtsVoicePack,
+                            onDeleteTtsPack = viewModel::deleteTtsVoicePack
                         )
                     }
                     SettingsPage.PLUGINS -> SettingsPageColumn {

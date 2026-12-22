@@ -5,6 +5,8 @@ import androidx.core.content.edit
 import dev.ian.noticlaw.domain.ear.ConnectedHeadphone
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
 import dev.ian.noticlaw.domain.ear.EarPlaybackMode
+import dev.ian.noticlaw.domain.ear.EarTtsCatalog
+import dev.ian.noticlaw.domain.ear.EarTtsEnginePreference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +60,9 @@ class EarConfigStore(context: Context) {
         preferences.edit {
             putBoolean(KEY_ENABLED, config.enabled)
             putString(KEY_PLAYBACK_MODE, config.playbackMode.name)
+            putString(KEY_TTS_ENGINE, config.ttsEngine.name)
+            putInt(KEY_TTS_LIGHT_SPEAKER, config.ttsLightSpeakerId)
+            putInt(KEY_TTS_FLAGSHIP_SPEAKER, config.ttsFlagshipSpeakerId)
             putBoolean(KEY_ONLY_LOCKED_OR_SCREEN_OFF, config.onlyWhenLockedOrScreenOff)
             putBoolean(KEY_ONLY_HIGH_PRIORITY, config.onlyHighPriority)
             putBoolean(KEY_FILTER_GROUP_CHATS, config.filterGroupChats)
@@ -74,6 +79,9 @@ class EarConfigStore(context: Context) {
         val modeName = preferences.getString(KEY_PLAYBACK_MODE, EarPlaybackMode.ENGLISH_ONLY.name)
         val mode = EarPlaybackMode.entries.firstOrNull { it.name == modeName }
             ?: EarPlaybackMode.ENGLISH_ONLY
+        val engineName = preferences.getString(KEY_TTS_ENGINE, EarTtsEnginePreference.SHERPA_LIGHT.name)
+        val engine = EarTtsEnginePreference.entries.firstOrNull { it.name == engineName }
+            ?: EarTtsEnginePreference.SHERPA_LIGHT
         val trusted = preferences.getStringSet(KEY_TRUSTED_BT_DEVICES, emptySet())
             .orEmpty()
             .map(ConnectedHeadphone::normalizeDeviceName)
@@ -83,6 +91,15 @@ class EarConfigStore(context: Context) {
             EarBriefingConfig(
                 enabled = preferences.getBoolean(KEY_ENABLED, false),
                 playbackMode = mode,
+                ttsEngine = engine,
+                ttsLightSpeakerId = preferences.getInt(
+                    KEY_TTS_LIGHT_SPEAKER,
+                    EarTtsCatalog.LIGHTWEIGHT.defaultSpeakerId
+                ),
+                ttsFlagshipSpeakerId = preferences.getInt(
+                    KEY_TTS_FLAGSHIP_SPEAKER,
+                    EarTtsCatalog.FLAGSHIP.defaultSpeakerId
+                ),
                 onlyWhenLockedOrScreenOff = preferences.getBoolean(KEY_ONLY_LOCKED_OR_SCREEN_OFF, true),
                 onlyHighPriority = preferences.getBoolean(KEY_ONLY_HIGH_PRIORITY, false),
                 filterGroupChats = preferences.getBoolean(KEY_FILTER_GROUP_CHATS, true),
@@ -96,6 +113,8 @@ class EarConfigStore(context: Context) {
     }
 
     private fun sanitize(config: EarBriefingConfig): EarBriefingConfig = config.copy(
+        ttsLightSpeakerId = EarTtsCatalog.LIGHTWEIGHT.resolveSpeakerId(config.ttsLightSpeakerId),
+        ttsFlagshipSpeakerId = EarTtsCatalog.FLAGSHIP.resolveSpeakerId(config.ttsFlagshipSpeakerId),
         speechRate = config.speechRate.coerceIn(
             EarBriefingConfig.MIN_SPEECH_RATE,
             EarBriefingConfig.MAX_SPEECH_RATE
@@ -111,6 +130,9 @@ class EarConfigStore(context: Context) {
         const val PREFERENCES_NAME = "ear_briefing_config"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PLAYBACK_MODE = "playback_mode"
+        private const val KEY_TTS_ENGINE = "tts_engine"
+        private const val KEY_TTS_LIGHT_SPEAKER = "tts_light_speaker"
+        private const val KEY_TTS_FLAGSHIP_SPEAKER = "tts_flagship_speaker"
         private const val KEY_ONLY_LOCKED_OR_SCREEN_OFF = "only_locked_or_screen_off"
         private const val KEY_ONLY_HIGH_PRIORITY = "only_high_priority"
         private const val KEY_FILTER_GROUP_CHATS = "filter_group_chats"
