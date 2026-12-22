@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">NotiClaw</string>
-    <string name="home_title">🦀 NotiClaw</string>
+    <string name="home_title">NotiClaw</string>
     <string name="settings">Settings</string>
     <string name="cd_back">Back</string>
 
@@ -12,6 +12,15 @@
     <string name="post_notification_button">Allow</string>
     <string name="stat_processed">Processed</string>
     <string name="stat_noise_filtered">Filtered</string>
+    <string name="home_local_privacy_badge">On-device</string>
+    <string name="home_forward_not_configured">Tap to configure targets</string>
+    <string name="home_forward_queue_brief">%1$d waiting · %2$d failed</string>
+    <string name="home_recent_activity_title">Recent activity</string>
+    <string name="home_view_all">View all</string>
+    <string name="home_recent_empty">Processed notifications will appear here</string>
+    <string name="home_manage_section_title">Manage &amp; tools</string>
+    <string name="home_status_no_apps_title">No apps watched yet</string>
+    <string name="home_status_permission_needed">Notification access needed</string>
 
     <!-- Settings Screen -->
     <string name="status_network_permission">Network permission</string>

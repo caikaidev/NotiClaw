@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,8 +61,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.ui.components.HintText
+import dev.ian.noticlaw.ui.components.Tag
 import dev.ian.noticlaw.ui.onboarding.PermissionStep
 import dev.ian.noticlaw.ui.onboarding.SystemSettings
+import dev.ian.noticlaw.ui.theme.BrandPineTeal
+import dev.ian.noticlaw.ui.theme.BrandPineTealDark
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +96,7 @@ fun StatusScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.status_title), fontWeight = FontWeight.SemiBold) },
@@ -97,7 +104,11 @@ fun StatusScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
             )
         }
     ) { padding ->
@@ -112,12 +123,18 @@ fun StatusScreen(
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 8.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SummaryCard(state.entries)
                 state.entries.forEach { entry ->
-                    StatusCard(entry = entry, queueText = queueText(state)) {
+                    val hasActions = entryHasActions(entry, state)
+                    StatusCard(
+                        entry = entry,
+                        queueText = queueText(state),
+                        hasActions = hasActions
+                    ) {
                         when (entry.check) {
                             StatusCheck.NOTIFICATION_ACCESS -> ActionButton(R.string.status_action_open_settings) {
                                 open(SystemSettings.intentsFor(context, PermissionStep.NOTIFICATION_ACCESS))
@@ -209,6 +226,21 @@ fun StatusScreen(
     }
 }
 
+private fun entryHasActions(entry: StatusEntry, state: StatusUiState): Boolean = when (entry.check) {
+    StatusCheck.NOTIFICATION_ACCESS,
+    StatusCheck.KEEP_ALIVE,
+    StatusCheck.OEM_AUTOSTART,
+    StatusCheck.OEM_BACKGROUND_POWER,
+    StatusCheck.OEM_LOCK_RECENTS,
+    StatusCheck.OEM_SMS_CODE_PROTECTION -> true
+    StatusCheck.LISTENER_CONNECTED -> entry.level == StatusLevel.WARNING
+    StatusCheck.POST_NOTIFICATIONS,
+    StatusCheck.BATTERY_OPTIMIZATION,
+    StatusCheck.FORWARD_TARGETS,
+    StatusCheck.SMS_PERMISSION -> entry.level != StatusLevel.OK
+    StatusCheck.FORWARD_QUEUE -> state.queue.waiting > 0 || state.queue.failed > 0
+}
+
 @Composable
 private fun queueText(state: StatusUiState): String = stringResource(
     R.string.status_forward_queue_counts,
@@ -219,17 +251,20 @@ private fun queueText(state: StatusUiState): String = stringResource(
 
 @Composable
 private fun SummaryCard(entries: List<StatusEntry>) {
+    val darkTheme = isSystemInDarkTheme()
     val issues = StatusReport.issueCount(entries)
     val error = StatusReport.hasError(entries)
     val container = when {
         error -> MaterialTheme.colorScheme.errorContainer
         issues > 0 -> MaterialTheme.colorScheme.tertiaryContainer
-        else -> MaterialTheme.colorScheme.primaryContainer
+        darkTheme -> BrandPineTealDark
+        else -> BrandPineTeal
     }
     val content = when {
         error -> MaterialTheme.colorScheme.onErrorContainer
         issues > 0 -> MaterialTheme.colorScheme.onTertiaryContainer
-        else -> MaterialTheme.colorScheme.onPrimaryContainer
+        darkTheme -> Color(0xFFE6F4F3)
+        else -> Color.White
     }
     Surface(
         modifier = Modifier
@@ -254,7 +289,8 @@ private fun SummaryCard(entries: List<StatusEntry>) {
                 text = stringResource(
                     if (issues == 0) R.string.status_summary_ok_desc else R.string.status_summary_issues_desc
                 ),
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
+                color = content.copy(alpha = 0.85f)
             )
         }
     }
@@ -265,29 +301,49 @@ private fun SummaryCard(entries: List<StatusEntry>) {
 private fun StatusCard(
     entry: StatusEntry,
     queueText: String,
+    hasActions: Boolean,
     actions: @Composable () -> Unit
 ) {
     val (icon, tint) = levelVisual(entry.level)
+    val (badgeContainer, badgeContent) = levelBadgeColors(entry.level)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("status_${entry.check.name.lowercase()}"),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(titleRes(entry.check)),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = stringResource(levelLabel(entry.level)),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = tint
-                    )
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(titleRes(entry.check)),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Tag(
+                            text = stringResource(levelLabel(entry.level)),
+                            containerColor = badgeContainer,
+                            contentColor = badgeContent
+                        )
+                    }
                     Text(
                         text = if (entry.check == StatusCheck.FORWARD_QUEUE) {
                             queueText
@@ -299,11 +355,13 @@ private fun StatusCard(
                     )
                 }
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) { actions() }
+            if (hasActions) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { actions() }
+            }
         }
     }
 }
@@ -337,6 +395,16 @@ private fun levelVisual(level: StatusLevel): Pair<ImageVector, Color> = when (le
     StatusLevel.CHECKING -> Icons.Default.Info to MaterialTheme.colorScheme.onSurfaceVariant
     StatusLevel.WARNING -> Icons.Default.Warning to MaterialTheme.colorScheme.tertiary
     StatusLevel.ERROR -> Icons.Default.Warning to MaterialTheme.colorScheme.error
+}
+
+@Composable
+private fun levelBadgeColors(level: StatusLevel): Pair<Color, Color> = when (level) {
+    StatusLevel.OK -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+    StatusLevel.OPTIONAL,
+    StatusLevel.CHECKING -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    StatusLevel.MANUAL,
+    StatusLevel.WARNING -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+    StatusLevel.ERROR -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
 }
 
 private fun levelLabel(level: StatusLevel): Int = when (level) {
