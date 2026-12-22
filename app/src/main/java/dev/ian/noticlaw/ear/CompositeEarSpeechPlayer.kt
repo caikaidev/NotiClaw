@@ -7,6 +7,8 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
+import dev.ian.noticlaw.domain.ear.EarLanguageGuard
+import dev.ian.noticlaw.domain.ear.EarPlaybackMode
 import dev.ian.noticlaw.domain.ear.EarTtsCatalog
 import dev.ian.noticlaw.domain.ear.EarTtsEnginePreference
 import dev.ian.noticlaw.domain.ear.EarTtsTextPreprocessor
@@ -104,8 +106,14 @@ class CompositeEarSpeechPlayer(
         verifyStillAllowed: () -> Boolean
     ): Boolean {
         val config = configStore.config.value
+        val safeScript = EarLanguageGuard.enforcePlaybackMode(script, config.playbackMode)
+        if (safeScript == null) {
+            Timber.w("event=ear_player_blocked_non_english mode=%s", config.playbackMode)
+            return false
+        }
+
         val tier = config.ttsEngine.toModelTier()
-            ?: return systemTtsPlayer.speakBriefing(script, speechRate, verifyStillAllowed)
+            ?: return systemTtsPlayer.speakBriefing(safeScript, speechRate, verifyStillAllowed)
 
         val resolved = modelManager.resolveVerifiedModel(tier)
         if (resolved == null) {
@@ -113,10 +121,14 @@ class CompositeEarSpeechPlayer(
                 "event=ear_sherpa_fallback_to_system tier=%s reason=model_missing_or_unverified",
                 tier
             )
-            return systemTtsPlayer.speakBriefing(script, speechRate, verifyStillAllowed)
+            return systemTtsPlayer.speakBriefing(safeScript, speechRate, verifyStillAllowed)
         }
 
-        val preprocessed = EarTtsTextPreprocessor.preprocess(script.englishSpeech)
+        val preprocessed = EarTtsTextPreprocessor.preprocess(safeScript.englishSpeech)
+        if (!EarLanguageGuard.isSafeEnglishSpeech(preprocessed)) {
+            Timber.w("event=ear_sherpa_blocked_unsafe_preprocessed mode=%s", config.playbackMode)
+            return false
+        }
         val chunks = EarTtsTextPreprocessor.splitIntoStreamingChunks(preprocessed)
         if (chunks.isEmpty()) {
             Timber.w("event=ear_sherpa_empty_after_preprocess")
@@ -128,7 +140,7 @@ class CompositeEarSpeechPlayer(
             chunks = chunks,
             speakerId = resolved.spec.resolveSpeakerId(config.speakerIdFor(tier)),
             speechRate = speechRate,
-            chineseHint = script.chineseHintSpeech,
+            chineseHint = safeScript.chineseHintSpeech,
             requireAudioFocusAndWakeLock = true,
             verifyStillAllowed = verifyStillAllowed
         )
@@ -147,7 +159,11 @@ class CompositeEarSpeechPlayer(
                     sherpaOutcome.reason
                 )
                 if (!verifyStillAllowed()) return false
-                systemTtsPlayer.speakBriefing(script, speechRate, verifyStillAllowed)
+                val latestSafeScript = EarLanguageGuard.enforcePlaybackMode(
+                    safeScript,
+                    configStore.config.value.playbackMode
+                ) ?: return false
+                systemTtsPlayer.speakBriefing(latestSafeScript, speechRate, verifyStillAllowed)
             }
         }
     }
@@ -302,9 +318,18 @@ class CompositeEarSpeechPlayer(
                 }
             }
 
-            if (!chineseHint.isNullOrBlank() && speakingFlag.get() && verifyStillAllowed()) {
+            if (
+                !chineseHint.isNullOrBlank() &&
+                configStore.config.value.playbackMode == EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH &&
+                speakingFlag.get() &&
+                verifyStillAllowed()
+            ) {
                 delay(BILINGUAL_GAP_MILLIS)
-                if (speakingFlag.get() && verifyStillAllowed()) {
+                if (
+                    configStore.config.value.playbackMode == EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH &&
+                    speakingFlag.get() &&
+                    verifyStillAllowed()
+                ) {
                     systemTtsPlayer.speakChineseHintOnly(chineseHint, rate, verifyStillAllowed)
                 }
             }

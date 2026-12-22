@@ -101,4 +101,12 @@ class EarTtsTextPreprocessorTest {
         )
         assertTrue("Expected multiple streaming chunks, got $longClause", longClause.size >= 2)
     }
+
+    @Test
+    fun stripsAnyStrayCjkCharactersFromEnglishTtsChannel() {
+        assertEquals("", EarTtsTextPreprocessor.preprocess("纯中文测试消息。"))
+        val mixed = EarTtsTextPreprocessor.preprocess("WeChat 消息: Dinner is ready")
+        assertFalse("Preprocessed English text must not contain CJK: $mixed", EarLanguageGuard.containsCjk(mixed))
+        assertTrue(mixed.contains("Dinner is ready"))
+    }
 }

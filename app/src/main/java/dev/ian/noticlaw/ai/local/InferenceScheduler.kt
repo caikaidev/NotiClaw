@@ -37,6 +37,7 @@ class InferenceScheduler(
     /** [queueTimeout] lets background work wait longer for the slot than a live notification. */
     suspend fun <T> run(
         queueTimeout: Long = queueTimeoutMillis,
+        inferenceTimeout: Long = inferenceTimeoutMillis,
         block: suspend () -> T
     ): Result<T> {
         val acquired = withTimeoutOrNull(queueTimeout) {
@@ -47,7 +48,7 @@ class InferenceScheduler(
             return Result.failure(QueueTimeoutException(queueTimeout))
         }
         return try {
-            runCatching { withTimeout(inferenceTimeoutMillis) { block() } }
+            runCatching { withTimeout(inferenceTimeout) { block() } }
         } finally {
             mutex.unlock()
         }

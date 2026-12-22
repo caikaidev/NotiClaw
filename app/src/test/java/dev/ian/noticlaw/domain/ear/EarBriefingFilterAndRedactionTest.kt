@@ -149,4 +149,26 @@ class EarBriefingFilterAndRedactionTest {
         assertNull(EarPiiSanitizer.sanitizeSender("13812345678"))
         assertEquals("Alex", EarPiiSanitizer.sanitizeSender("Alex 😀"))
     }
+
+    @Test
+    fun acceptsPossiblyTruncatedNotificationAndCapturesSanitizedContext() {
+        val truncated = testNotification(
+            status = ObservationStatus.POSSIBLY_TRUNCATED,
+            packageName = "com.tencent.mm",
+            title = "Release Plan",
+            body = "Please check the deployment schedule for 13812345678..."
+        ).copy(
+            appName = "微信",
+            subText = "Engineering"
+        )
+
+        val outcome = EarBriefingFilter.filter(truncated, decision(Priority.NORMAL), defaultConfig)
+        assertTrue(outcome is EarFilterOutcome.Accepted)
+        val candidate = (outcome as EarFilterOutcome.Accepted).candidate
+        assertTrue(candidate.truncation.isTruncated)
+        assertTrue(TruncationReason.TRAILING_ELLIPSIS in candidate.truncation.reasons)
+        assertEquals("Release Plan", candidate.sanitizedTitle)
+        assertEquals("Engineering", candidate.sanitizedContext)
+        assertFalse("PII must be stripped from cleanedFragment", candidate.truncation.cleanedFragment.contains("13812345678"))
+    }
 }

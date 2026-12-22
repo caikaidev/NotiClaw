@@ -12,6 +12,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
+import dev.ian.noticlaw.domain.ear.EarLanguageGuard
 import dev.ian.noticlaw.domain.ear.SpokenBriefingScript
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Acquires transient audio focus and stops immediately on any focus loss.
  * - Holds a bounded 20s PARTIAL_WAKE_LOCK only while speaking, releasing in finally.
  */
-class AndroidTtsPlayer(context: Context) : EarSpeechPlayer {
+class AndroidTtsPlayer(
+    context: Context,
+    private val isChineseHintAllowed: () -> Boolean = { true }
+) : EarSpeechPlayer {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val powerManager = appContext.getSystemService(PowerManager::class.java)
@@ -128,6 +132,10 @@ class AndroidTtsPlayer(context: Context) : EarSpeechPlayer {
         speechRate: Float,
         verifyStillAllowed: () -> Boolean
     ): Boolean = speakMutex.withLock {
+        if (!EarLanguageGuard.isSafeEnglishSpeech(script.englishSpeech)) {
+            Timber.w("event=ear_system_tts_blocked_non_english")
+            return@withLock false
+        }
         val ready = awaitReady()
         if (!ready) return@withLock false
         val engine = tts ?: return@withLock false
@@ -170,7 +178,7 @@ class AndroidTtsPlayer(context: Context) : EarSpeechPlayer {
 
             val zhHint = script.chineseHintSpeech
             val zhVoice = selectedChineseVoice
-            if (!zhHint.isNullOrBlank() && zhVoice != null) {
+            if (!zhHint.isNullOrBlank() && zhVoice != null && isChineseHintAllowed() && verifyStillAllowed()) {
                 val gapId = "ear_gap_${UUID.randomUUID()}"
                 engine.playSilentUtterance(BILINGUAL_GAP_MILLIS, TextToSpeech.QUEUE_ADD, gapId)
                 speakSegment(
@@ -197,7 +205,7 @@ class AndroidTtsPlayer(context: Context) : EarSpeechPlayer {
         speechRate: Float,
         verifyStillAllowed: () -> Boolean
     ): Boolean = speakMutex.withLock {
-        if (chineseHint.isBlank() || !verifyStillAllowed()) return@withLock false
+        if (chineseHint.isBlank() || !isChineseHintAllowed() || !verifyStillAllowed()) return@withLock false
         val ready = awaitReady()
         if (!ready) return@withLock false
         val engine = tts ?: return@withLock false

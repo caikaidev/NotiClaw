@@ -75,11 +75,49 @@ object EarTemplateFormatter {
         "没问题" to "No problem."
     )
 
+    private val KNOWN_ZH_TOPICS_EN = linkedMapOf(
+        "快递柜" to "a parcel locker",
+        "菜鸟驿站" to "a package pickup",
+        "快递" to "a package delivery",
+        "包裹" to "a package delivery",
+        "外卖" to "a food delivery",
+        "骑手" to "a food delivery",
+        "航班" to "a flight update",
+        "机票" to "a flight ticket",
+        "高铁" to "a train trip",
+        "火车" to "a train trip",
+        "车票" to "a ticket update",
+        "会议" to "a meeting",
+        "评审" to "a review meeting",
+        "审批" to "an approval request",
+        "报销" to "an expense request",
+        "账单" to "a bill notice",
+        "还款" to "a repayment reminder",
+        "退款" to "a refund update",
+        "订单" to "an order update",
+        "打车" to "a ride update",
+        "司机" to "a ride update",
+        "暴雨" to "a weather alert",
+        "台风" to "a weather alert",
+        "天气" to "a weather update",
+        "日程" to "a calendar reminder",
+        "提醒" to "a reminder",
+        "预约" to "an appointment",
+        "挂号" to "a medical appointment",
+        "体检" to "a health checkup",
+        "系统更新" to "a system update",
+        "密码" to "an account security notice"
+    )
+
+    private val DANGLING_KEYPOINT_SUFFIX = Regex(
+        """\b(?:and|or|but|because|with|from|about|into|the|a|an|of|to|for|at|by|on|in|your|our|their)$""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isPrimarilyEnglish(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
-        val cjkCount = ChineseCorpusProcessor.countCjkChars(trimmed)
-        if (cjkCount > 0) return false
+        if (EarLanguageGuard.containsCjk(trimmed)) return false
         val latinLetters = trimmed.count { it in 'A'..'Z' || it in 'a'..'z' }
         return latinLetters >= 2 && LATIN_WORD_PATTERN.containsMatchIn(trimmed)
     }
@@ -145,6 +183,119 @@ object EarTemplateFormatter {
         }
     }
 
+    /**
+     * Pure English template prompt used when translation is unavailable (e.g., cold local model,
+     * timeout, or non-English model output rejected) so English-only mode never falls back to Chinese.
+     */
+    fun formatTranslationUnavailableNotice(
+        packageName: String,
+        appLabel: String?,
+        sender: String?,
+        isHighPriority: Boolean = false
+    ): String {
+        val source = buildSourcePhrase(packageName, appLabel, sender)
+        val prefix = if (isHighPriority) "Important message" else "New message"
+        return if (source != null) {
+            "$prefix from $source. Translation is unavailable."
+        } else {
+            "$prefix received. Translation is unavailable."
+        }
+    }
+
+    /**
+     * Deterministic, zero-latency English-only fallback for truncated notifications when the
+     * local AI model is cold, timed out, or unavailable.
+     *
+     * Combines safe English source, title, and extractable key points (or deterministic topic
+     * keywords for untranslated Chinese) without fabricating details or leaking Chinese text.
+     */
+    fun formatTruncatedFallback(candidate: EarBriefingCandidate): String {
+        val source = buildSourcePhrase(candidate.packageName, candidate.appName, candidate.sender)
+        val keyPoint = extractSafeEnglishKeyPoint(candidate)
+        val raw = when {
+            source != null && keyPoint != null ->
+                "Incomplete message from $source about $keyPoint."
+            source != null ->
+                "Incomplete message from $source. Check your phone for details."
+            keyPoint != null ->
+                "Incomplete message about $keyPoint."
+            else ->
+                "Incomplete message received. Check your phone for details."
+        }
+        return ensureTerminalPunctuation(clampWords(raw, MAX_SPOKEN_WORDS))
+    }
+
+    fun buildSourcePhrase(packageName: String, appLabel: String?, sender: String?): String? {
+        val app = spokenAppLabel(packageName, appLabel)
+        val readableSender = sender?.trim()?.takeIf { it.isNotEmpty() && isAsciiReadable(it) }
+        return when {
+            readableSender != null && app != null && !readableSender.equals(app, ignoreCase = true) ->
+                "$readableSender on $app"
+            readableSender != null -> readableSender
+            app != null -> app
+            else -> null
+        }
+    }
+
+    internal fun extractSafeEnglishKeyPoint(candidate: EarBriefingCandidate): String? {
+        val rawFragment = candidate.truncation.cleanedFragment
+            .ifBlank { EarTruncationDetector.stripTrailingTruncationMarkers(candidate.sanitizedText) }
+        val englishTitle = candidate.sanitizedTitle
+            ?.let(EarTruncationDetector::stripTrailingTruncationMarkers)
+            ?.takeIf { title ->
+                EarLanguageGuard.isSafeEnglishSpeech(title) &&
+                    !title.equals(candidate.sender, ignoreCase = true) &&
+                    !title.equals(spokenAppLabel(candidate.packageName, candidate.appName), ignoreCase = true)
+            }
+
+        if (EarLanguageGuard.isSafeEnglishSpeech(rawFragment)) {
+            val cleanedBody = cleanKeyPointClause(rawFragment, MAX_FALLBACK_KEYPOINT_WORDS)
+            if (cleanedBody != null) {
+                if (englishTitle != null && !cleanedBody.contains(englishTitle, ignoreCase = true)) {
+                    val combined = "$englishTitle, $cleanedBody"
+                    return cleanKeyPointClause(combined, MAX_FALLBACK_KEYPOINT_WORDS) ?: cleanedBody
+                }
+                return cleanedBody
+            }
+        }
+
+        if (englishTitle != null) {
+            return cleanKeyPointClause(englishTitle, MAX_FALLBACK_KEYPOINT_WORDS)
+        }
+
+        // For untranslatable Chinese truncated messages, map unambiguous high-signal topics
+        // deterministically without invoking an LLM or leaking any Chinese characters.
+        val combinedChinese = listOfNotNull(
+            candidate.sanitizedTitle,
+            candidate.sanitizedText,
+            candidate.sanitizedContext
+        ).joinToString(" ")
+        return KNOWN_ZH_TOPICS_EN.entries
+            .firstOrNull { (zhKeyword, _) -> combinedChinese.contains(zhKeyword) }
+            ?.value
+    }
+
+    private fun cleanKeyPointClause(raw: String, maxWords: Int): String? {
+        var text = EarTruncationDetector.stripTrailingTruncationMarkers(raw)
+            .replace(Regex("""["'“”`()\[\]{}]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trimEnd('.', '!', '?', ',', ';', ':')
+            .trim()
+        if (!EarLanguageGuard.isSafeEnglishSpeech(text)) return null
+
+        val words = text.split(Regex("""\s+""")).filter(String::isNotEmpty)
+        text = words.take(maxWords).joinToString(" ")
+        // Trim dangling trailing English prepositions/conjunctions after clamping.
+        repeat(2) {
+            val trimmed = DANGLING_KEYPOINT_SUFFIX.replace(text, "").trim().trimEnd(',', ';', ':').trim()
+            if (trimmed.isNotEmpty() && EarLanguageGuard.isSafeEnglishSpeech(trimmed)) {
+                text = trimmed
+            }
+        }
+        return text.takeIf { EarLanguageGuard.isSafeEnglishSpeech(it) }
+    }
+
     fun assembleScript(
         englishBody: String,
         chineseSummary: String?,
@@ -152,10 +303,11 @@ object EarTemplateFormatter {
         packageName: String,
         appLabel: String?,
         sender: String?,
-        isDeterministicAlert: Boolean = false
+        isDeterministicAlert: Boolean = false,
+        hasBuiltInLeadIn: Boolean = false
     ): SpokenBriefingScript {
         val clampedEnglish = clampWords(englishBody.trim(), MAX_SPOKEN_WORDS)
-        val englishSpeech = if (isDeterministicAlert) {
+        val englishSpeech = if (isDeterministicAlert || hasBuiltInLeadIn) {
             ensureTerminalPunctuation(clampedEnglish)
         } else {
             val lead = buildLeadIn(packageName, appLabel, sender)
@@ -230,10 +382,11 @@ object EarTemplateFormatter {
 
     private fun isAsciiReadable(text: String): Boolean {
         val asciiLetters = text.count { it in 'A'..'Z' || it in 'a'..'z' }
-        val hasCjk = ChineseCorpusProcessor.countCjkChars(text) > 0
+        val hasCjk = EarLanguageGuard.containsCjk(text)
         return asciiLetters >= 2 && !hasCjk
     }
 
     const val MAX_SPOKEN_WORDS = 25
+    private const val MAX_FALLBACK_KEYPOINT_WORDS = 12
     private const val MAX_ZH_HINT_CHARS = 24
 }

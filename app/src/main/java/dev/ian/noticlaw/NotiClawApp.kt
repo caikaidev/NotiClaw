@@ -21,6 +21,7 @@ import dev.ian.noticlaw.domain.action.ActionEngine
 import dev.ian.noticlaw.domain.action.NotificationCanceller
 import dev.ian.noticlaw.domain.analyzer.DecisionMerger
 import dev.ian.noticlaw.domain.analyzer.DeferredModelAnalyzer
+import dev.ian.noticlaw.domain.ear.EarPlaybackMode
 import dev.ian.noticlaw.domain.message.ChargeSmsDetector
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import dev.ian.noticlaw.domain.analyzer.NotificationDecisionPipeline
@@ -267,7 +268,9 @@ class NotiClawApp : Application() {
         val audioEnvironmentGuard = AudioEnvironmentGuard(AndroidAudioEnvironmentSource(this))
         ttsModelManager = TtsModelManager(this)
         sherpaTtsEngine = SherpaOnnxTtsEngine(scope = applicationScope)
-        val systemTtsPlayer = AndroidTtsPlayer(this)
+        val systemTtsPlayer = AndroidTtsPlayer(this) {
+            earConfigStore.config.value.playbackMode == EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH
+        }
         earTtsPlayer = CompositeEarSpeechPlayer(
             context = this,
             scope = applicationScope,

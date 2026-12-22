@@ -204,10 +204,14 @@ object EarTtsTextPreprocessor {
             // 1. Handle emojis before stripping control/variation selectors.
             text = handleEmojis(text)
 
-            // 2. Strip markdown wrappers and control characters.
-            text = text
-                .replace(CONTROL_AND_ZERO_WIDTH, "")
-                .replace(MARKDOWN_DECORATION, "")
+            // 2. Strip markdown wrappers, control characters, and any stray CJK characters
+            // so the English TTS channel can never synthesize Chinese text.
+            text = EarLanguageGuard.stripCjkChars(
+                text
+                    .replace(CONTROL_AND_ZERO_WIDTH, "")
+                    .replace(MARKDOWN_DECORATION, "")
+            )
+            if (text.isEmpty()) return ""
 
             // 3. Normalize common symbols before numeric & abbreviation passes.
             text = text
