@@ -121,17 +121,48 @@ data class ForwardMessage(
     }
 }
 
-/** Human-readable heading shared by the chat-style targets. */
-internal fun ForwardMessage.heading(): String {
-    val from = sender?.takeIf(String::isNotBlank) ?: appName ?: packageName
-    return simSlot?.let { "$from (SIM ${it + 1})" } ?: from
+internal const val SMS_SOURCE_LABEL = "短信"
+internal const val UNKNOWN_SOURCE_LABEL = "未知应用"
+
+/** Where the message came from: the app (or package) name, or SMS, plus the SIM slot when known. */
+internal fun ForwardMessage.sourceLabel(): String {
+    val name = if (source == ForwardSource.SMS_BROADCAST) {
+        SMS_SOURCE_LABEL
+    } else {
+        appName.trimmedOrNull() ?: packageName.trimmedOrNull() ?: UNKNOWN_SOURCE_LABEL
+    }
+    return simSlot?.let { "$name SIM ${it + 1}" } ?: name
 }
 
-/** Heading with the charge amount and merchant up front so they show in a banner. */
-internal fun ForwardMessage.alertHeading(): String {
-    val alert = charge ?: return heading()
-    return "【${alert.headline()}】${heading()}"
+/**
+ * The original notification title. The sender is added after it when it names someone
+ * else (a group chat title and the member who wrote), and replaces it when the title is missing.
+ */
+internal fun ForwardMessage.originalSubject(): String? {
+    val originalTitle = title.trimmedOrNull()
+    val originalSender = sender.trimmedOrNull()
+    return when {
+        originalTitle == null -> originalSender
+        originalSender == null || originalTitle.contains(originalSender) -> originalTitle
+        else -> "$originalTitle · $originalSender"
+    }
 }
+
+/**
+ * Title line shared by the chat-style targets: `[source] subject`, so the receiving side can
+ * tell the forwarding app apart from the original content. Charge notices lead with the
+ * amount and merchant so they show in a banner.
+ */
+internal fun ForwardMessage.forwardHeading(): String {
+    val heading = buildString {
+        append('[').append(sourceLabel()).append(']')
+        originalSubject()?.let { append(' ').append(it) }
+    }
+    val alert = charge ?: return heading
+    return "【${alert.headline()}】$heading"
+}
+
+private fun String?.trimmedOrNull(): String? = this?.trim()?.takeIf(String::isNotEmpty)
 
 /** Appended to forwarded verification codes; the code itself is never altered. */
 const val VERIFICATION_CODE_SAFETY_NOTICE =

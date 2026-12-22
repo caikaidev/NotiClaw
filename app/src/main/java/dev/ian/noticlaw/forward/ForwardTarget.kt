@@ -29,7 +29,7 @@ class BarkTarget(
     override fun buildRequest(message: ForwardMessage): ForwardHttpRequest {
         val json = JSONObject()
             .put("device_key", deviceKey)
-            .put("title", message.alertHeading())
+            .put("title", message.forwardHeading())
             .put("body", message.bodyWithNotices())
             .put("group", if (message.charge != null) CHARGE_GROUP else DEFAULT_GROUP)
         if (message.charge != null) {
@@ -94,7 +94,7 @@ class TelegramTarget(
             url = "https://api.telegram.org/bot${botToken.trim()}/sendMessage",
             body = JSONObject()
                 .put("chat_id", chatId.trim())
-                .put("text", message.alertHeading() + "\n" + message.bodyWithNotices())
+                .put("text", message.forwardHeading() + "\n" + message.bodyWithNotices())
                 .toString()
         )
 }
