@@ -281,6 +281,8 @@ fun SettingsScreen(
                             onRefreshDevicesAndTts = viewModel::refreshEarBriefingStatus,
                             onTestTts = viewModel::testEarBriefingTts,
                             onDownloadTtsPack = viewModel::downloadTtsVoicePack,
+                            onPauseTtsPack = viewModel::pauseTtsVoicePackDownload,
+                            onCancelTtsPack = viewModel::cancelTtsVoicePackDownload,
                             onImportTtsPack = viewModel::importTtsVoicePack,
                             onDeleteTtsPack = viewModel::deleteTtsVoicePack
                         )

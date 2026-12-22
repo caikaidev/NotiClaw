@@ -266,7 +266,7 @@ class NotiClawApp : Application() {
         earConfigStore = EarConfigStore(this)
         headphoneStateMonitor = HeadphoneStateMonitor(this)
         val audioEnvironmentGuard = AudioEnvironmentGuard(AndroidAudioEnvironmentSource(this))
-        ttsModelManager = TtsModelManager(this)
+        ttsModelManager = TtsModelManager(this, downloadScope = applicationScope)
         sherpaTtsEngine = SherpaOnnxTtsEngine(scope = applicationScope)
         val systemTtsPlayer = AndroidTtsPlayer(this) {
             earConfigStore.config.value.playbackMode == EarPlaybackMode.ENGLISH_THEN_BRIEF_ZH

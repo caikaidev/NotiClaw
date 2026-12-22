@@ -343,10 +343,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun downloadTtsVoicePack(tier: TtsModelTier) {
-        viewModelScope.launch {
-            app.ttsModelManager.downloadVoicePack(tier)
-            app.earTtsPlayer.refreshStatus()
-        }
+        app.ttsModelManager.startDownload(tier)
+    }
+
+    fun pauseTtsVoicePackDownload(tier: TtsModelTier) {
+        app.ttsModelManager.pauseDownload(tier)
+    }
+
+    fun cancelTtsVoicePackDownload(tier: TtsModelTier) {
+        app.ttsModelManager.cancelDownload(tier)
     }
 
     fun importTtsVoicePack(tier: TtsModelTier, uri: Uri) {

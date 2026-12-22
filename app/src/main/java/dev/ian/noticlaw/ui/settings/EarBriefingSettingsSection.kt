@@ -5,16 +5,21 @@ import android.net.Uri
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -42,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
@@ -51,6 +57,8 @@ import dev.ian.noticlaw.domain.ear.EarTtsEnginePreference
 import dev.ian.noticlaw.domain.ear.HeadphoneConnectionState
 import dev.ian.noticlaw.domain.ear.HeadphoneKind
 import dev.ian.noticlaw.domain.ear.TtsModelTier
+import dev.ian.noticlaw.ear.TtsDownloadFailureKind
+import dev.ian.noticlaw.ear.TtsDownloadPhase
 import dev.ian.noticlaw.ear.TtsEngineStatus
 import dev.ian.noticlaw.ear.TtsPackInstallState
 import dev.ian.noticlaw.ear.TtsQualityLevel
@@ -60,6 +68,7 @@ import dev.ian.noticlaw.ui.components.SectionCard
 import dev.ian.noticlaw.ui.components.SwitchRow
 import dev.ian.noticlaw.ui.components.Tag
 import dev.ian.noticlaw.ui.onboarding.SystemSettings
+import java.util.Locale
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -78,6 +87,8 @@ fun EarBriefingSettingsSection(
     onRefreshDevicesAndTts: () -> Unit,
     onTestTts: () -> Unit,
     onDownloadTtsPack: (TtsModelTier) -> Unit,
+    onPauseTtsPack: (TtsModelTier) -> Unit,
+    onCancelTtsPack: (TtsModelTier) -> Unit,
     onImportTtsPack: (TtsModelTier, Uri) -> Unit,
     onDeleteTtsPack: (TtsModelTier) -> Unit
 ) {
@@ -203,17 +214,132 @@ fun EarBriefingSettingsSection(
 
             when (packState) {
                 is TtsPackInstallState.Downloading -> {
-                    LinearProgressIndicator(
-                        progress = { packState.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth()
+                    val percent = (packState.progress * 100f).toInt().coerceIn(0, 100)
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = packState.progress.coerceIn(0f, 1f),
+                        animationSpec = tween(durationMillis = 180),
+                        label = "tts_download_progress"
                     )
-                    HintText(
-                        text = stringResource(
-                            R.string.ear_briefing_tts_pack_downloading,
-                            (packState.progress * 100f).toInt()
-                        ),
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    val phaseLabel = when (packState.phase) {
+                        TtsDownloadPhase.CONNECTING ->
+                            stringResource(R.string.ear_briefing_tts_pack_connecting)
+                        TtsDownloadPhase.RESUMING ->
+                            stringResource(R.string.ear_briefing_tts_pack_resuming)
+                        TtsDownloadPhase.DOWNLOADING ->
+                            stringResource(R.string.ear_briefing_tts_pack_downloading_active)
+                        TtsDownloadPhase.RECONNECTING ->
+                            stringResource(
+                                R.string.ear_briefing_tts_pack_reconnecting,
+                                packState.retryAttempt,
+                                packState.maxRetryAttempts
+                            )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ear_tts_download_status_panel"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = phaseLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "$percent%",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (packState.bytesDownloaded == 0L && packState.phase != TtsDownloadPhase.DOWNLOADING) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ear_tts_download_progress")
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ear_tts_download_progress")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.ear_briefing_tts_pack_size_progress,
+                                    formatDownloadSize(packState.bytesDownloaded),
+                                    formatDownloadSize(packState.totalBytes)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatDownloadSpeed(packState.speedBytesPerSec),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                is TtsPackInstallState.Paused -> {
+                    val percent = (packState.progress * 100f).toInt().coerceIn(0, 100)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ear_tts_paused_status_panel"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (packState.cancelledByUser) {
+                                        R.string.ear_briefing_tts_pack_cancelled_resumable
+                                    } else {
+                                        R.string.ear_briefing_tts_pack_paused
+                                    }
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "$percent%",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { packState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        HintText(
+                            text = stringResource(
+                                R.string.ear_briefing_tts_pack_size_progress,
+                                formatDownloadSize(packState.bytesDownloaded),
+                                formatDownloadSize(packState.totalBytes)
+                            )
+                        )
+                    }
                 }
                 TtsPackInstallState.Verifying -> {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -233,11 +359,23 @@ fun EarBriefingSettingsSection(
                     )
                 }
                 is TtsPackInstallState.Error -> {
+                    if (packState.canResume && packState.bytesDownloaded > 0L) {
+                        val percent = (packState.progress * 100f).toInt().coerceIn(0, 100)
+                        LinearProgressIndicator(
+                            progress = { packState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        HintText(
+                            text = stringResource(
+                                R.string.ear_briefing_tts_pack_error_resumable_progress,
+                                formatDownloadSize(packState.bytesDownloaded),
+                                formatDownloadSize(packState.totalBytes),
+                                percent
+                            )
+                        )
+                    }
                     HintText(
-                        text = stringResource(
-                            R.string.ear_briefing_tts_pack_error,
-                            packState.reason
-                        ),
+                        text = ttsErrorMessage(packState),
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -261,43 +399,132 @@ fun EarBriefingSettingsSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (packState !is TtsPackInstallState.Ready) {
-                    FilledTonalButton(
-                        onClick = { onDownloadTtsPack(activeTier) },
-                        enabled = !busy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("ear_tts_download_pack_button")
-                    ) {
-                        Text(stringResource(R.string.ear_briefing_tts_download_pack))
-                    }
-                }
-                OutlinedButton(
-                    onClick = {
-                        pendingImportTier = activeTier
-                        voicePackPicker.launch(
-                            arrayOf(
-                                "application/x-bzip2",
-                                "application/zip",
-                                "application/octet-stream",
-                                "*/*"
+                when (packState) {
+                    is TtsPackInstallState.Downloading -> {
+                        FilledTonalButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ear_tts_download_pack_button")
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp
                             )
-                        )
-                    },
-                    enabled = !busy,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("ear_tts_import_pack_button")
-                ) {
-                    Text(stringResource(R.string.ear_briefing_tts_import_pack))
-                }
-                if (packState is TtsPackInstallState.Ready && packState.sourceLabel != "asset_pack") {
-                    TextButton(
-                        onClick = { onDeleteTtsPack(activeTier) },
-                        enabled = !busy,
-                        modifier = Modifier.testTag("ear_tts_delete_pack_button")
-                    ) {
-                        Text(stringResource(R.string.ear_briefing_tts_delete_pack))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    when (packState.phase) {
+                                        TtsDownloadPhase.CONNECTING ->
+                                            R.string.ear_briefing_tts_btn_connecting
+                                        TtsDownloadPhase.RESUMING ->
+                                            R.string.ear_briefing_tts_btn_resuming
+                                        TtsDownloadPhase.RECONNECTING ->
+                                            R.string.ear_briefing_tts_btn_reconnecting
+                                        TtsDownloadPhase.DOWNLOADING ->
+                                            R.string.ear_briefing_tts_btn_downloading
+                                    }
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onPauseTtsPack(activeTier) },
+                            modifier = Modifier.testTag("ear_tts_pause_pack_button")
+                        ) {
+                            Text(stringResource(R.string.ear_briefing_tts_pause_pack))
+                        }
+                        TextButton(
+                            onClick = { onCancelTtsPack(activeTier) },
+                            modifier = Modifier.testTag("ear_tts_cancel_pack_button")
+                        ) {
+                            Text(stringResource(R.string.ear_briefing_tts_cancel_pack))
+                        }
+                    }
+                    TtsPackInstallState.Verifying -> {
+                        FilledTonalButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ear_tts_download_pack_button")
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.ear_briefing_tts_btn_verifying),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ear_tts_import_pack_button")
+                        ) {
+                            Text(stringResource(R.string.ear_briefing_tts_import_pack))
+                        }
+                    }
+                    else -> {
+                        if (packState !is TtsPackInstallState.Ready) {
+                            val primaryLabelRes = when (packState) {
+                                is TtsPackInstallState.Paused -> R.string.ear_briefing_tts_resume_pack
+                                is TtsPackInstallState.Error -> if (packState.canResume) {
+                                    R.string.ear_briefing_tts_retry_resume_pack
+                                } else {
+                                    R.string.ear_briefing_tts_retry_pack
+                                }
+                                else -> R.string.ear_briefing_tts_download_pack
+                            }
+                            FilledTonalButton(
+                                onClick = { onDownloadTtsPack(activeTier) },
+                                enabled = !busy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ear_tts_download_pack_button")
+                            ) {
+                                Text(
+                                    text = stringResource(primaryLabelRes),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                pendingImportTier = activeTier
+                                voicePackPicker.launch(
+                                    arrayOf(
+                                        "application/x-bzip2",
+                                        "application/zip",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            enabled = !busy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ear_tts_import_pack_button")
+                        ) {
+                            Text(stringResource(R.string.ear_briefing_tts_import_pack))
+                        }
+                        if (packState is TtsPackInstallState.Ready && packState.sourceLabel != "asset_pack") {
+                            TextButton(
+                                onClick = { onDeleteTtsPack(activeTier) },
+                                enabled = !busy,
+                                modifier = Modifier.testTag("ear_tts_delete_pack_button")
+                            ) {
+                                Text(stringResource(R.string.ear_briefing_tts_delete_pack))
+                            }
+                        }
                     }
                 }
             }
@@ -668,4 +895,36 @@ private fun ttsQualityBadgeRes(status: TtsEngineStatus): Int = when (status.qual
     TtsQualityLevel.NO_OFFLINE_ENGLISH_VOICE -> R.string.ear_briefing_tts_badge_missing
     TtsQualityLevel.UNAVAILABLE -> R.string.ear_briefing_tts_badge_unavailable
     TtsQualityLevel.INITIALIZING -> R.string.ear_briefing_tts_badge_checking
+}
+
+@Composable
+private fun ttsErrorMessage(error: TtsPackInstallState.Error): String = when (error.failureKind) {
+    TtsDownloadFailureKind.NETWORK_UNAVAILABLE ->
+        stringResource(R.string.ear_briefing_tts_error_network_unavailable, error.reason)
+    TtsDownloadFailureKind.TIMEOUT ->
+        stringResource(R.string.ear_briefing_tts_error_timeout, error.reason)
+    TtsDownloadFailureKind.HTTP_ERROR ->
+        stringResource(R.string.ear_briefing_tts_error_http, error.reason)
+    TtsDownloadFailureKind.IO_ERROR ->
+        stringResource(R.string.ear_briefing_tts_error_io, error.reason)
+    TtsDownloadFailureKind.INTEGRITY_MISMATCH ->
+        stringResource(R.string.ear_briefing_tts_error_integrity)
+    TtsDownloadFailureKind.EXTRACTION_ERROR,
+    TtsDownloadFailureKind.UNKNOWN ->
+        stringResource(R.string.ear_briefing_tts_pack_error, error.reason)
+}
+
+internal fun formatDownloadSize(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    val mb = safe / (1024.0 * 1024.0)
+    return String.format(Locale.US, "%.1f MB", mb)
+}
+
+internal fun formatDownloadSpeed(bytesPerSec: Long): String {
+    val safe = bytesPerSec.coerceAtLeast(0L)
+    return when {
+        safe == 0L -> "0 KB/s"
+        safe >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB/s", safe / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%d KB/s", (safe / 1024L).coerceAtLeast(1L))
+    }
 }
