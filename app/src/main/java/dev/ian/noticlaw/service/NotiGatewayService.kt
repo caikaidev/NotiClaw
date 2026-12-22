@@ -64,8 +64,12 @@ class NotiGatewayService : NotificationListenerService() {
         }
         val app = application as NotiClawApp
         val isMonitored = app.ruleRepository.isMonitored(sbn.packageName)
-        val collectCorpusOnly = !isMonitored && app.corpusRepository.shouldCollectFromUnmonitored()
-        if (!isMonitored && !collectCorpusOnly) {
+        val smsSource = !isMonitored && app.shouldProcessAsSmsSource(sbn.packageName)
+        if (smsSource) {
+            Timber.i("event=notification_accepted reason=sms_source package=%s key=%s", sbn.packageName, sbn.key)
+        }
+        val collectCorpusOnly = !isMonitored && !smsSource && app.corpusRepository.shouldCollectFromUnmonitored()
+        if (!isMonitored && !smsSource && !collectCorpusOnly) {
             Timber.d(
                 "event=notification_skipped reason=unmonitored package=%s key=%s",
                 sbn.packageName,
@@ -87,6 +91,11 @@ class NotiGatewayService : NotificationListenerService() {
         }.getOrNull() ?: return
 
         if (collectCorpusOnly) {
+            Timber.d(
+                "event=notification_skipped reason=unmonitored corpusOnly=true package=%s key=%s",
+                sbn.packageName,
+                sbn.key
+            )
             serviceScope.launch {
                 runCatching {
                     app.corpusRepository.collectFromNotification(

@@ -16,7 +16,10 @@ enum class ChargeKind {
     UPCOMING,
 
     /** A debit was attempted and failed (insufficient balance, card issue). */
-    FAILED
+    FAILED,
+
+    /** A running order keeps billing until the user ends it (an unreturned shared bike). */
+    ONGOING
 }
 
 data class ChargeAlert(
@@ -34,6 +37,7 @@ data class ChargeAlert(
             ChargeKind.AUTO_DEBIT -> "自动扣款"
             ChargeKind.UPCOMING -> "即将扣费"
             ChargeKind.FAILED -> "扣款失败"
+            ChargeKind.ONGOING -> "持续计费"
         }
         return buildString {
             append(label)
@@ -106,6 +110,18 @@ object ChargeSmsDetector {
     private val RENEWAL_MARKERS = Regex("续费|包月|包季|包年|订阅|会员|月卡|骑行卡")
     private val AUTO_DEBIT_MARKERS = Regex("自动扣款|自动扣费|代扣|免密")
 
+    /**
+     * Built in rather than part of the editable keyword list: saved settings keep the list
+     * from when they were saved, and a running order needs no amount to be worth an alert.
+     */
+    private val ONGOING_MARKERS = Regex("持续计费|正在计费|订单计费|计费中|未还车")
+
+    /**
+     * Carrier-mandated opt-out footers. They appear on transactional SMS too, so they only
+     * mark an advert when nothing stronger says otherwise.
+     */
+    private val OPT_OUT_FOOTERS = setOf("拒收请回复", "回T退订", "退订回T")
+
     /** Amount qualifiers that describe something other than the money taken. */
     private val NON_CHARGE_AMOUNT_PREFIX = Regex("(余额|可用|额度|累计|原价|立减|优惠|减免|返现|积分|满)[^0-9，,。；;]{0,6}$")
 
@@ -117,8 +133,19 @@ object ChargeSmsDetector {
         if (!rules.enabled) return null
         val body = text.trim()
         if (body.isEmpty()) return null
-        if (rules.excludeKeywords.any { it.isNotBlank() && body.contains(it, ignoreCase = true) }) {
+        val ongoing = ONGOING_MARKERS.find(body)?.value
+        val excluded = rules.excludeKeywords.filter { it.isNotBlank() && body.contains(it, ignoreCase = true) }
+        if (excluded.isNotEmpty() && !(ongoing != null && excluded.all { it in OPT_OUT_FOOTERS })) {
             return null
+        }
+        if (ongoing != null) {
+            return ChargeAlert(
+                kind = ChargeKind.ONGOING,
+                amount = extractAmount(body),
+                merchant = SIGNATURE.find(body)?.groupValues?.get(1)
+                    ?: extractMerchant(body, sender, rules.merchants),
+                matchedKeyword = ongoing
+            )
         }
         val keyword = rules.keywords
             .filter(String::isNotBlank)

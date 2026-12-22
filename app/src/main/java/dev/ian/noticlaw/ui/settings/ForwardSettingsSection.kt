@@ -363,6 +363,16 @@ fun ForwardSettingsSection(
                 }
             }
 
+            SectionCard {
+                SwitchRow(
+                    title = stringResource(R.string.forward_sms_source),
+                    description = stringResource(R.string.forward_sms_source_desc),
+                    checked = config.smsEnabled,
+                    onCheckedChange = { onSave(config.copy(smsEnabled = it)) },
+                    modifier = Modifier.testTag("forward_sms_source_switch")
+                )
+            }
+
             SectionCard(title = stringResource(R.string.forward_rule_title)) {
                 HintText(stringResource(R.string.forward_rule_presets_title))
                 listOf(

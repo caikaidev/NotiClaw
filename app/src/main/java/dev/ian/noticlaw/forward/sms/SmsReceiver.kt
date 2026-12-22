@@ -12,13 +12,21 @@ import timber.log.Timber
 
 /**
  * Optional supplement to notification capture: sees SMS the system hides from
- * notifications and knows the SIM slot. Inert unless forwarding is enabled.
+ * notifications and knows the SIM slot. Inert unless forwarding and SMS forwarding are on.
  */
 class SmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
         val app = context.applicationContext as NotiClawApp
-        if (!app.forwardConfigStore.config.value.egressAllowed) return
+        val config = app.forwardConfigStore.config.value
+        if (!config.smsForwardAllowed) {
+            Timber.i(
+                "event=sms_broadcast_ignored forwardingAllowed=%s smsEnabled=%s",
+                config.egressAllowed,
+                config.smsEnabled
+            )
+            return
+        }
 
         val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
             ?.filterNotNull()
@@ -32,6 +40,7 @@ class SmsReceiver : BroadcastReceiver() {
             .mapValues { (_, pdus) -> pdus.joinToString("") { it.messageBody.orEmpty() } }
             .filterValues(String::isNotBlank)
 
+        Timber.i("event=sms_broadcast_received parts=%d messages=%d", parts.size, messages.size)
         val pending = goAsync()
         app.applicationScope.launch {
             try {

@@ -53,6 +53,7 @@ class ForwardConfigStore(
             putString(KEY_CHARGE_KEYWORDS, config.charge.keywords.joinToString(LIST_SEPARATOR))
             putString(KEY_CHARGE_EXCLUDES, config.charge.excludeKeywords.joinToString(LIST_SEPARATOR))
             putString(KEY_CHARGE_MERCHANTS, config.charge.merchants.joinToString(LIST_SEPARATOR))
+            putBoolean(KEY_SMS_ENABLED, config.smsEnabled)
         }
         _config.value = load()
         return true
@@ -97,7 +98,8 @@ class ForwardConfigStore(
             keywords = loadList(KEY_CHARGE_KEYWORDS, ChargeRules.DEFAULT_KEYWORDS),
             excludeKeywords = loadList(KEY_CHARGE_EXCLUDES, ChargeRules.DEFAULT_EXCLUDE_KEYWORDS),
             merchants = loadList(KEY_CHARGE_MERCHANTS, ChargeRules.DEFAULT_MERCHANTS)
-        )
+        ),
+        smsEnabled = preferences.getBoolean(KEY_SMS_ENABLED, true)
     )
 
     /** A missing key means "never edited", so defaults apply; an empty string is a cleared list. */
@@ -151,6 +153,7 @@ class ForwardConfigStore(
         const val KEY_CHARGE_KEYWORDS = "charge_keywords"
         const val KEY_CHARGE_EXCLUDES = "charge_exclude_keywords"
         const val KEY_CHARGE_MERCHANTS = "charge_merchants"
+        const val KEY_SMS_ENABLED = "sms_enabled"
         const val LIST_SEPARATOR = "\n"
     }
 }

@@ -101,6 +101,7 @@ class ChargeAlertNotifier(
             ChargeKind.AUTO_DEBIT -> R.string.charge_kind_auto_debit
             ChargeKind.UPCOMING -> R.string.charge_kind_upcoming
             ChargeKind.FAILED -> R.string.charge_kind_failed
+            ChargeKind.ONGOING -> R.string.charge_kind_ongoing
         }
     }
 }
