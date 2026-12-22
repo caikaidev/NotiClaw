@@ -34,6 +34,7 @@ import dev.ian.noticlaw.domain.plugin.PluginExecutionMode
 import dev.ian.noticlaw.domain.plugin.PluginStage
 import dev.ian.noticlaw.domain.plugin.TextNormalizerEnricherPlugin
 import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
+import dev.ian.noticlaw.plugin.EarBriefingSinkPlugin
 import dev.ian.noticlaw.plugin.ForwardSinkPlugin
 import dev.ian.noticlaw.plugin.PluginDescriptor
 import dev.ian.noticlaw.ui.components.HintText
@@ -270,6 +271,7 @@ private fun localizedPluginTitle(descriptor: PluginDescriptor): String = when (d
     AiModelDecisionPlugin.PLUGIN_ID -> stringResource(R.string.plugin_ai_model_title)
     ForwardSinkPlugin.PLUGIN_ID -> stringResource(R.string.plugin_forward_sink_title)
     CorpusCollectorSinkPlugin.PLUGIN_ID -> stringResource(R.string.plugin_corpus_sink_title)
+    EarBriefingSinkPlugin.PLUGIN_ID -> stringResource(R.string.plugin_ear_briefing_sink_title)
     else -> descriptor.displayName
 }
 
@@ -280,5 +282,6 @@ private fun localizedPluginDescription(descriptor: PluginDescriptor): String = w
     AiModelDecisionPlugin.PLUGIN_ID -> stringResource(R.string.plugin_ai_model_desc)
     ForwardSinkPlugin.PLUGIN_ID -> stringResource(R.string.plugin_forward_sink_desc)
     CorpusCollectorSinkPlugin.PLUGIN_ID -> stringResource(R.string.plugin_corpus_sink_desc)
+    EarBriefingSinkPlugin.PLUGIN_ID -> stringResource(R.string.plugin_ear_briefing_sink_desc)
     else -> descriptor.description
 }
