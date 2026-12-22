@@ -2,6 +2,9 @@ package dev.ian.noticlaw.privacy
 
 import dev.ian.noticlaw.BuildConfig
 import dev.ian.noticlaw.ai.remote.ChatCompletionRequest
+import dev.ian.noticlaw.ai.remote.CloudflareRelayConfig
+import dev.ian.noticlaw.ai.remote.CloudflareRelayRequest
+import dev.ian.noticlaw.ai.remote.HttpCloudflareRelayTransport
 import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.forward.BarkConfig
 import dev.ian.noticlaw.forward.ForwardHttpRequest
@@ -81,7 +84,11 @@ class SecurityBoundariesTest {
 
     @Test
     fun secretPreferencesAreExcludedFromCloudAndDeviceBackups() {
-        val expectedSecretPrefs = setOf("forward_config.xml", "remote_ai_config.xml")
+        val expectedSecretPrefs = setOf(
+            "forward_config.xml",
+            "remote_ai_config.xml",
+            "ear_cloud_relay_config.xml"
+        )
 
         val backupDoc = parseXml(appFile("src/main/res/xml/backup_rules.xml"))
         val backupExcluded = excludedSharedPrefs(backupDoc.documentElement)
@@ -222,6 +229,21 @@ class SecurityBoundariesTest {
                 body = promptSecret
             ).toString().contains(webhookSecret)
         )
+        assertFalse(
+            CloudflareRelayConfig(
+                enabled = true,
+                relayToken = apiSecret
+            ).toString().contains(apiSecret)
+        )
+        val relayRequestStr = CloudflareRelayRequest(
+            endpoint = CloudflareRelayConfig.DEFAULT_ENDPOINT,
+            relayToken = apiSecret,
+            model = CloudflareRelayConfig.DEFAULT_MODEL,
+            prompt = promptSecret
+        ).toString()
+        assertFalse(relayRequestStr.contains(apiSecret))
+        assertFalse(relayRequestStr.contains(promptSecret))
+        assertFalse(HttpCloudflareRelayTransport.defaultClient().followRedirects)
     }
 
     private fun excludedSharedPrefs(parent: Element): Set<String> {

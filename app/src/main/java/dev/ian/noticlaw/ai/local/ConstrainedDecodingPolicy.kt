@@ -29,6 +29,12 @@ internal object ConstrainedDecodingPolicy {
         "</grammar>"
     )
 
+    private val TEMPLATE_PREFIX_MISMATCH_MARKERS = listOf(
+        "rendered string does not start with previous",
+        "does not start with the previous rendered",
+        "getsingleturntextfromfullhistory"
+    )
+
     fun isUsableConstrainedAnalysisOutput(
         response: String,
         responseParser: ModelResponseParser = ModelResponseParser()
@@ -36,7 +42,19 @@ internal object ConstrainedDecodingPolicy {
         responseParser.parse(response)
     }.isSuccess
 
-    fun isConstrainedDecodingFailure(throwable: Throwable): Boolean {
+    fun isConstrainedDecodingFailure(throwable: Throwable): Boolean =
+        matchesAnyMarker(throwable, CONSTRAINED_DECODING_ERROR_MARKERS)
+
+    /**
+     * Detects LiteRT-LM Conversation Jinja chat-template prefix invariant failures
+     * (e.g. Qwen3/thinking templates whose turn-1 render does not start with the
+     * empty-history preface render). This is a Conversation template issue, NOT a
+     * GPU/CPU backend error, so the engine must NOT be torn down for a GPU->CPU reload.
+     */
+    fun isTemplatePrefixMismatchFailure(throwable: Throwable): Boolean =
+        matchesAnyMarker(throwable, TEMPLATE_PREFIX_MISMATCH_MARKERS)
+
+    private fun matchesAnyMarker(throwable: Throwable, markers: List<String>): Boolean {
         val visited = HashSet<Throwable>()
         val queue = ArrayDeque<Throwable>()
         queue.addLast(throwable)
@@ -46,7 +64,7 @@ internal object ConstrainedDecodingPolicy {
                 continue
             }
             val message = current.message?.lowercase().orEmpty()
-            if (CONSTRAINED_DECODING_ERROR_MARKERS.any(message::contains)) {
+            if (markers.any(message::contains)) {
                 return true
             }
             current.cause?.let(queue::addLast)

@@ -125,8 +125,14 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.okhttp)
 
-    // On-device language model runtime
+    // On-device language model and speech synthesis runtimes
     implementation(libs.litertlm.android)
+    implementation(libs.sherpa.onnx.android) {
+        artifact {
+            type = "aar"
+        }
+    }
+    implementation(libs.commons.compress)
 
     // Testing
     testImplementation(libs.junit)

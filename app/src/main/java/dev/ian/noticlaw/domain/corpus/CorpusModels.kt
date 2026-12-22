@@ -174,7 +174,10 @@ data class CorpusItem(
     val sourceAppName: String?,
     val occurrenceCount: Int,
     val createdAt: Long,
-    val lastSeenAt: Long
+    val lastSeenAt: Long,
+    val learnedDate: String? = null,
+    val keyPhrases: List<String> = emptyList(),
+    val learningSource: String? = null
 ) {
     val isVocalLabReady: Boolean
         get() = status != CorpusStatus.EXCLUDED &&

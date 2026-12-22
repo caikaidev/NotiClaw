@@ -17,7 +17,10 @@ import dev.ian.noticlaw.domain.corpus.VocalLabLevel
  */
 @Entity(
     tableName = "corpus_entries",
-    indices = [Index(value = ["fingerprint"], unique = true)]
+    indices = [
+        Index(value = ["fingerprint"], unique = true),
+        Index(value = ["learnedDate"])
+    ]
 )
 data class CorpusEntryEntity(
     @PrimaryKey(autoGenerate = true)
@@ -43,7 +46,10 @@ data class CorpusEntryEntity(
     val sourceAppName: String? = null,
     val occurrenceCount: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
-    val lastSeenAt: Long = System.currentTimeMillis()
+    val lastSeenAt: Long = System.currentTimeMillis(),
+    val learnedDate: String? = null,
+    val keyPhrasesJson: String? = null,
+    val learningSource: String? = null
 ) {
     fun toDomain(): CorpusItem = CorpusItem(
         id = id,
@@ -68,6 +74,9 @@ data class CorpusEntryEntity(
         sourceAppName = sourceAppName,
         occurrenceCount = occurrenceCount,
         createdAt = createdAt,
-        lastSeenAt = lastSeenAt
+        lastSeenAt = lastSeenAt,
+        learnedDate = learnedDate?.trim()?.takeIf(String::isNotEmpty),
+        keyPhrases = VocalLabExportFormatter.decodeChunksJson(keyPhrasesJson),
+        learningSource = learningSource?.trim()?.takeIf(String::isNotEmpty)
     )
 }

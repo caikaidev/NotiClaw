@@ -14,6 +14,7 @@ import dev.ian.noticlaw.data.local.NotiClawDatabase
 import dev.ian.noticlaw.data.local.RawNotificationEntity
 import dev.ian.noticlaw.diagnostics.SupportBundleFormat.csvRow
 import dev.ian.noticlaw.domain.rules.RuleRepository
+import dev.ian.noticlaw.ear.EarPipelineTrace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -38,7 +39,10 @@ class SupportBundleExporter(
     private val database: NotiClawDatabase,
     private val ruleRepository: RuleRepository,
     private val modelManager: ModelManager,
-    private val modelEngine: LiteRtEngine
+    private val modelEngine: LiteRtEngine,
+    /** Ear briefing settings without device names or message content. */
+    private val earConfigSummary: () -> Map<String, String> = { emptyMap() },
+    private val earStageCounts: () -> Map<String, Int> = EarPipelineTrace::snapshot
 ) {
     suspend fun export(destination: Uri): SupportBundleSummary = withContext(Dispatchers.IO) {
         Timber.i("event=support_bundle_export_started destinationScheme=%s", destination.scheme)
@@ -134,11 +138,20 @@ class SupportBundleExporter(
             writer.endObject()
             writer.name("localModel").beginObject()
             writer.name("available").value(model != null)
+            writer.name("displayName").value(model?.displayName)
             writer.name("fileName").value(model?.file?.name)
             writer.name("sizeBytes").value(model?.sizeBytes)
             writer.name("sha256").value(model?.sha256)
             writer.name("activeBackend").value(modelEngine.activeBackendName)
             writer.name("backendFallbackReason").value(modelEngine.backendFallbackReason)
+            writer.endObject()
+            writer.name("earBriefing").beginObject()
+            writer.name("config").beginObject()
+            earConfigSummary().toSortedMap().forEach { (key, value) -> writer.name(key).value(value) }
+            writer.endObject()
+            writer.name("stageCountsSinceProcessStart").beginObject()
+            earStageCounts().toSortedMap().forEach { (key, value) -> writer.name(key).value(value.toLong()) }
+            writer.endObject()
             writer.endObject()
             writer.name("diagnosticFiles").beginArray()
             diagnosticFiles.forEach { file ->

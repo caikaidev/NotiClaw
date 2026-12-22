@@ -14,6 +14,8 @@ room = "2.8.5"
 timber = "5.0.1"
 navigationCompose = "2.9.6"
 liteRtLm = "0.19.1"
+sherpaOnnx = "2.0.4"
+commonsCompress = "1.27.1"
 workManager = "2.10.0"
 okhttp = "4.12.0"
 orgJson = "20240303"
@@ -53,6 +55,8 @@ timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "tim
 # Navigation Compose
 navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
 litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "liteRtLm" }
+sherpa-onnx-android = { group = "com.k2fsa.sherpa.onnx", name = "sherpa-onnx-static-link-onnxruntime", version.ref = "sherpaOnnx" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 
 # Background work and HTTP (conditional forwarding)
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workManager" }

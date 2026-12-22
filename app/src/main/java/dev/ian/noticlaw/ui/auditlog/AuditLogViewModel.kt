@@ -26,7 +26,35 @@ class AuditLogViewModel(application: Application) : AndroidViewModel(application
         database = app.database,
         ruleRepository = app.ruleRepository,
         modelManager = app.modelManager,
-        modelEngine = app.localModelEngine
+        modelEngine = app.localModelEngine,
+        earConfigSummary = {
+            val ear = app.earConfigStore.config.value
+            val cf = app.cloudflareRelayConfigStore.config.value
+            val budget = app.earLearningBudgetStore.state.value
+            mapOf(
+                "enabled" to ear.enabled.toString(),
+                "sinkPluginActive" to app.isEarBriefingActive.toString(),
+                "learningModeEnabled" to ear.learningModeEnabled.toString(),
+                "normalRepeatCount" to ear.normalRepeatCount.toString(),
+                "slowRepeatCount" to ear.slowRepeatCount.toString(),
+                "slowSpeechRate" to ear.slowSpeechRate.toString(),
+                "repeatKeyPhrases" to ear.repeatKeyPhrases.toString(),
+                "dailyQuotaLimit" to ear.dailyQuotaLimit.toString(),
+                "spokenToday" to budget.spokenCountToday.toString(),
+                "templateFamiliarityDecay" to ear.templateFamiliarityDecayEnabled.toString(),
+                "cfRelayEnabled" to cf.enabled.toString(),
+                "cfRelayConfigured" to cf.isUsable.toString(),
+                "allowCloudPrivateChats" to ear.allowCloudPrivateChats.toString(),
+                "briefScope" to ear.briefScope.name,
+                "filterGroupChats" to ear.filterGroupChats.toString(),
+                "announceHiddenContent" to ear.announceHiddenContent.toString(),
+                "onlyHighPriority" to ear.onlyHighPriority.toString(),
+                "onlyWhenLockedOrScreenOff" to ear.onlyWhenLockedOrScreenOff.toString(),
+                "playbackMode" to ear.playbackMode.name,
+                "ttsEngine" to ear.ttsEngine.name,
+                "trustedBluetoothCount" to ear.trustedBluetoothDevices.size.toString()
+            )
+        }
     )
     private val _exportState = MutableStateFlow<SupportBundleExportState>(
         SupportBundleExportState.Idle

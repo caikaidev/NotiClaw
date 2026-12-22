@@ -1,6 +1,7 @@
 package dev.ian.noticlaw.ui.settings
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ian.noticlaw.NotiClawApp
@@ -9,12 +10,23 @@ import dev.ian.noticlaw.ai.local.ModelBackendStatus
 import dev.ian.noticlaw.ai.local.ModelHealthCheckResult
 import dev.ian.noticlaw.ai.local.ModelHealthChecker
 import dev.ian.noticlaw.ai.remote.ChatCompletionRequest
+import dev.ian.noticlaw.ai.remote.CloudflareRelayConfig
+import dev.ian.noticlaw.ai.remote.CloudflareRelayRequest
 import dev.ian.noticlaw.ai.remote.RemoteAiConfig
+import dev.ian.noticlaw.corpus.EveningReviewExportFormat
+import dev.ian.noticlaw.corpus.EveningReviewExportSummary
 import dev.ian.noticlaw.data.local.PackageStat
 import dev.ian.noticlaw.domain.ear.EarBriefingConfig
+import dev.ian.noticlaw.domain.ear.EarLearningBudgetState
+import dev.ian.noticlaw.domain.ear.EarLearningRewriteParser
+import dev.ian.noticlaw.domain.ear.EarPromptBuilder
+import dev.ian.noticlaw.domain.ear.EveningReviewFormatter
 import dev.ian.noticlaw.domain.ear.HeadphoneConnectionState
+import dev.ian.noticlaw.domain.ear.TtsModelTier
 import dev.ian.noticlaw.domain.rules.RuleConfiguration
 import dev.ian.noticlaw.ear.TtsEngineStatus
+import dev.ian.noticlaw.ear.TtsPackInstallState
+import dev.ian.noticlaw.ear.TtsTestResult
 import dev.ian.noticlaw.forward.ForwardConfig
 import dev.ian.noticlaw.forward.ForwardMessage
 import dev.ian.noticlaw.forward.ForwardSendResult
@@ -81,9 +93,25 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val forwardConfig: StateFlow<ForwardConfig> = app.forwardConfigStore.config
     val forwardTestState: StateFlow<ForwardTestState> = _forwardTestState.asStateFlow()
     private val _earTtsTestState = MutableStateFlow<EarTtsTestState>(EarTtsTestState.Idle)
+    private val _cloudflareTestState = MutableStateFlow<CloudflareRelayTestState>(CloudflareRelayTestState.Idle)
+    private val _eveningReviewExportState =
+        MutableStateFlow<EveningReviewExportState>(EveningReviewExportState.Idle)
     val earBriefingConfig: StateFlow<EarBriefingConfig> = app.earConfigStore.config
+    val earLearningBudget: StateFlow<EarLearningBudgetState> = app.earLearningBudgetStore.state
+    val todayLearnedCount: StateFlow<Int> = app.corpusRepository
+        .observeLearnedCountForDate(EveningReviewFormatter.localDateKey(System.currentTimeMillis()))
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0
+        )
+    val cloudflareRelayConfig: StateFlow<CloudflareRelayConfig> = app.cloudflareRelayConfigStore.config
+    val cloudflareTestState: StateFlow<CloudflareRelayTestState> = _cloudflareTestState.asStateFlow()
+    val eveningReviewExportState: StateFlow<EveningReviewExportState> = _eveningReviewExportState.asStateFlow()
     val headphoneState: StateFlow<HeadphoneConnectionState> = app.headphoneStateMonitor.state
     val earTtsStatus: StateFlow<TtsEngineStatus> = app.earTtsPlayer.status
+    val earTtsPackStates: StateFlow<Map<TtsModelTier, TtsPackInstallState>> =
+        app.ttsModelManager.packStates
     val earTtsTestState: StateFlow<EarTtsTestState> = _earTtsTestState.asStateFlow()
     val plugins: StateFlow<List<PluginDescriptor>> = app.pluginConfigStore.config
         .map { config -> app.pluginRegistry.descriptors(config) }
@@ -307,6 +335,92 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         app.earConfigStore.update(transform)
     }
 
+    fun resetEarTemplateFamiliarity() {
+        app.earLearningBudgetStore.resetTemplateFamiliarity()
+        Timber.i("event=ear_template_familiarity_reset")
+    }
+
+    fun saveCloudflareRelayConfig(config: CloudflareRelayConfig): Boolean {
+        val saved = app.cloudflareRelayConfigStore.save(config)
+        Timber.i(
+            "event=ear_cf_relay_config_saved saved=%s enabled=%s",
+            saved,
+            config.enabled
+        )
+        return saved
+    }
+
+    fun testCloudflareRelay(candidateConfig: CloudflareRelayConfig) {
+        if (_cloudflareTestState.value is CloudflareRelayTestState.Running) return
+        if (!candidateConfig.hasValidEndpoint || candidateConfig.relayToken.isBlank()) {
+            _cloudflareTestState.value = CloudflareRelayTestState.Failure("endpoint_or_token_missing")
+            return
+        }
+        viewModelScope.launch {
+            _cloudflareTestState.value = CloudflareRelayTestState.Running
+            val startedAt = System.nanoTime()
+            try {
+                val prompt = EarPromptBuilder.buildLearningRewritePrompt(
+                    sanitizedText = CLOUDFLARE_SYNTHETIC_TEST_TEXT,
+                    sourceAppLabel = "Delivery"
+                )
+                val reply = app.cloudflareRelayTransport.generate(
+                    CloudflareRelayRequest(
+                        endpoint = candidateConfig.normalizedEndpoint,
+                        relayToken = candidateConfig.relayToken,
+                        model = candidateConfig.normalizedModel,
+                        prompt = prompt,
+                        maxTokens = 96
+                    )
+                )
+                val durationMs = (System.nanoTime() - startedAt) / NANOS_PER_MILLISECOND
+                val parsed = EarLearningRewriteParser.parse(reply)
+                Timber.i(
+                    "event=ear_cf_relay_test_done durationMs=%d parsed=%s",
+                    durationMs,
+                    parsed != null
+                )
+                if (parsed != null) {
+                    _cloudflareTestState.value = CloudflareRelayTestState.Success(
+                        durationMillis = durationMs,
+                        preview = parsed.sentence
+                    )
+                } else {
+                    _cloudflareTestState.value = CloudflareRelayTestState.Failure("invalid_english_output")
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                Timber.w(failure, "event=ear_cf_relay_test_failed")
+                _cloudflareTestState.value = CloudflareRelayTestState.Failure(
+                    failure.message ?: failure.javaClass.simpleName
+                )
+            }
+        }
+    }
+
+    fun suggestedEveningReviewFileName(format: EveningReviewExportFormat): String =
+        app.eveningReviewExporter.suggestedFileName(format = format)
+
+    fun exportEveningReview(destination: Uri, format: EveningReviewExportFormat) {
+        if (_eveningReviewExportState.value is EveningReviewExportState.Exporting) return
+        viewModelScope.launch {
+            _eveningReviewExportState.value = EveningReviewExportState.Exporting
+            _eveningReviewExportState.value = runCatching {
+                app.eveningReviewExporter.exportForDate(
+                    destination = destination,
+                    format = format
+                )
+            }.fold(
+                onSuccess = EveningReviewExportState::Success,
+                onFailure = { failure ->
+                    Timber.w(failure, "event=ear_evening_review_export_failed")
+                    EveningReviewExportState.Failure(failure.message ?: failure.javaClass.simpleName)
+                }
+            )
+        }
+    }
+
     fun addTrustedBluetoothDevice(name: String) {
         app.earConfigStore.addTrustedBluetoothDevice(name)
         Timber.i("event=ear_trusted_bt_added")
@@ -327,12 +441,44 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _earTtsTestState.value = EarTtsTestState.Speaking
             val rate = app.earConfigStore.config.value.speechRate
-            val ok = app.earTtsPlayer.speakTestSample(rate)
-            _earTtsTestState.value = if (ok) {
-                EarTtsTestState.Success
+            val result = app.earTtsPlayer.speakTestSampleDetailed(rate)
+            _earTtsTestState.value = if (result.success) {
+                EarTtsTestState.Success(result)
             } else {
-                EarTtsTestState.Failure
+                EarTtsTestState.Failure(result.errorReason)
             }
+        }
+    }
+
+    fun downloadTtsVoicePack(tier: TtsModelTier) {
+        app.ttsModelManager.startDownload(tier)
+    }
+
+    fun pauseTtsVoicePackDownload(tier: TtsModelTier) {
+        app.ttsModelManager.pauseDownload(tier)
+    }
+
+    fun cancelTtsVoicePackDownload(tier: TtsModelTier) {
+        app.ttsModelManager.cancelDownload(tier)
+    }
+
+    fun importTtsVoicePack(tier: TtsModelTier, uri: Uri) {
+        viewModelScope.launch {
+            if (app.sherpaTtsEngine.currentLoadedTier == tier) {
+                app.sherpaTtsEngine.release("reimport")
+            }
+            app.ttsModelManager.importVoicePack(tier, uri)
+            app.earTtsPlayer.refreshStatus()
+        }
+    }
+
+    fun deleteTtsVoicePack(tier: TtsModelTier) {
+        viewModelScope.launch {
+            if (app.sherpaTtsEngine.currentLoadedTier == tier) {
+                app.sherpaTtsEngine.release("pack_deleted")
+            }
+            app.ttsModelManager.deleteVoicePack(tier)
+            app.earTtsPlayer.refreshStatus()
         }
     }
 
@@ -395,14 +541,29 @@ sealed interface ForwardTestState {
 sealed interface EarTtsTestState {
     data object Idle : EarTtsTestState
     data object Speaking : EarTtsTestState
-    data object Success : EarTtsTestState
-    data object Failure : EarTtsTestState
+    data class Success(val result: TtsTestResult) : EarTtsTestState
+    data class Failure(val reason: String? = null) : EarTtsTestState
+}
+
+sealed interface CloudflareRelayTestState {
+    data object Idle : CloudflareRelayTestState
+    data object Running : CloudflareRelayTestState
+    data class Success(val durationMillis: Long, val preview: String) : CloudflareRelayTestState
+    data class Failure(val reason: String) : CloudflareRelayTestState
+}
+
+sealed interface EveningReviewExportState {
+    data object Idle : EveningReviewExportState
+    data object Exporting : EveningReviewExportState
+    data class Success(val summary: EveningReviewExportSummary) : EveningReviewExportState
+    data class Failure(val reason: String) : EveningReviewExportState
 }
 
 private const val NANOS_PER_MILLISECOND = 1_000_000L
 private const val MAX_REPLY_PREVIEW_CHARS = 120
 private const val REMOTE_TEST_MAX_TOKENS = 16
 private const val REMOTE_TEST_PROMPT = "Reply with the single word: OK"
+private const val CLOUDFLARE_SYNTHETIC_TEST_TEXT = "您的快递已到达菜鸟驿站，请在今天晚上八点前取件。"
 
 internal fun buildAppRuleStates(
     launchableApps: List<LaunchableApp>,
