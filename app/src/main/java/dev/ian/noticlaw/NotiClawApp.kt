@@ -78,6 +78,7 @@ import dev.ian.noticlaw.ear.EarSpeechPlayer
 import dev.ian.noticlaw.ear.EarTranslator
 import dev.ian.noticlaw.ear.EveningReviewSyncGateway
 import dev.ian.noticlaw.ear.HeadphoneStateMonitor
+import dev.ian.noticlaw.ear.LocalTranslationBudgetPolicy
 import dev.ian.noticlaw.ear.NoOpEveningReviewSyncGateway
 import dev.ian.noticlaw.ear.SherpaOnnxTtsEngine
 import dev.ian.noticlaw.ear.TtsModelManager
@@ -90,9 +91,12 @@ import dev.ian.noticlaw.privacy.DataEgressPolicy
 import dev.ian.noticlaw.service.KeepAliveService
 import dev.ian.noticlaw.service.ListenerHealth
 import dev.ian.noticlaw.service.ListenerHealthPolicy
+import dev.ian.noticlaw.service.NotificationDeduplicator
 import dev.ian.noticlaw.service.NotificationProcessor
+import dev.ian.noticlaw.service.RawHistorySeed
 import dev.ian.noticlaw.service.ReliabilityConfigStore
 import dev.ian.noticlaw.service.ServiceRecoveryCoordinator
+import dev.ian.noticlaw.service.SharedPrefsNotificationDeduplicatorStore
 import dev.ian.noticlaw.ui.utils.PermissionUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -203,6 +207,9 @@ class NotiClawApp : Application() {
         private set
     lateinit var earBriefingSinkPlugin: EarBriefingSinkPlugin
         private set
+    lateinit var notificationDeduplicator: NotificationDeduplicator
+        private set
+    private var dedupSeedJob: Job? = null
     private val warmUpRunning = AtomicBoolean(false)
 
     override fun onCreate() {
@@ -226,6 +233,29 @@ class NotiClawApp : Application() {
 
         ListenerHealth.init(this)
         database = NotiClawDatabase.getInstance(this)
+        notificationDeduplicator = NotificationDeduplicator(
+            store = SharedPrefsNotificationDeduplicatorStore(this)
+        )
+        dedupSeedJob = applicationScope.launch(Dispatchers.IO) {
+            runCatching {
+                val recent = database.rawNotificationDao().getRecentForDedup()
+                notificationDeduplicator.seedFromRawHistory(
+                    recent.map { row ->
+                        RawHistorySeed(
+                            notificationKey = row.notificationKey,
+                            packageName = row.packageName,
+                            isSmsSource = isSmsSource(row.packageName),
+                            content = row.content,
+                            observationStatus = row.observationStatus,
+                            postedAt = row.timestamp,
+                            capturedAt = row.capturedAt
+                        )
+                    }
+                )
+            }.onFailure {
+                Timber.w(it, "event=dedup_history_seed_failed")
+            }
+        }
         modelManager = ModelManager(this)
         localModelEngine = AndroidLiteRtEngine(this, modelManager)
         ruleRepository = RuleRepository(this)
@@ -379,7 +409,13 @@ class NotiClawApp : Application() {
                 )
             },
             cloudflareConfig = cloudflareRelayConfigStore.config,
-            cloudflareTransport = cloudflareRelayTransport
+            cloudflareTransport = cloudflareRelayTransport,
+            localInferenceTimeoutProvider = {
+                LocalTranslationBudgetPolicy.resolveBudgetMillis(
+                    modelSizeBytes = modelManager.activeModel()?.sizeBytes,
+                    backendName = localModelEngine.activeBackendName
+                )
+            }
         )
         earBriefingCoordinator = EarBriefingCoordinator(
             context = this,
@@ -465,6 +501,10 @@ class NotiClawApp : Application() {
         )
     }
 
+    suspend fun awaitDeduplicatorReady() {
+        dedupSeedJob?.join()
+    }
+
     fun createNotificationProcessor(canceller: NotificationCanceller): NotificationProcessor =
         NotificationProcessor(
             database = database,
@@ -492,6 +532,17 @@ class NotiClawApp : Application() {
                 ) {
                     earBriefingCoordinator.submit(notification, decision)
                 }
+            },
+            deduplicator = notificationDeduplicator,
+            isSmsSource = ::isSmsSource,
+            awaitDeduplicatorReady = ::awaitDeduplicatorReady,
+            onDeduplicated = { notification, reason ->
+                traceEarArrival(
+                    packageName = notification.packageName,
+                    key = notification.key,
+                    outcome = EarStageOutcome.SKIP,
+                    reason = "duplicate_${reason.code}"
+                )
             }
         )
 

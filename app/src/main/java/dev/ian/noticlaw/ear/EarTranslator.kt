@@ -114,6 +114,41 @@ interface EarCorpusCache {
 }
 
 /**
+ * Adaptive latency budget for on-device LiteRT-LM translation / A2-B1 learning rewrites.
+ *
+ * A fixed 3.5s budget timed out on warm GPU runs of 1.7B models (~4.1s). Scaling the
+ * budget by model size and execution backend gives 1.7B+ models comfortable headroom
+ * while staying well inside the 45s ear playback queue TTL.
+ */
+object LocalTranslationBudgetPolicy {
+    const val DEFAULT_BUDGET_MILLIS = 6_000L
+    const val MIN_BUDGET_MILLIS = 4_500L
+    const val MAX_BUDGET_MILLIS = 10_000L
+    const val SMALL_MODEL_BUDGET_MILLIS = 5_000L
+    const val MEDIUM_MODEL_BUDGET_MILLIS = 6_500L
+    const val LARGE_MODEL_BUDGET_MILLIS = 8_000L
+    const val CPU_EXTRA_BUDGET_MILLIS = 2_000L
+
+    private const val MIB = 1024L * 1024L
+    const val SMALL_MODEL_MAX_BYTES = 750L * MIB
+    const val MEDIUM_MODEL_MAX_BYTES = 1_843L * MIB // ~1.8 GiB
+
+    fun resolveBudgetMillis(
+        modelSizeBytes: Long?,
+        backendName: String? = null
+    ): Long {
+        val base = when {
+            modelSizeBytes == null || modelSizeBytes <= 0L -> DEFAULT_BUDGET_MILLIS
+            modelSizeBytes <= SMALL_MODEL_MAX_BYTES -> SMALL_MODEL_BUDGET_MILLIS
+            modelSizeBytes <= MEDIUM_MODEL_MAX_BYTES -> MEDIUM_MODEL_BUDGET_MILLIS
+            else -> LARGE_MODEL_BUDGET_MILLIS
+        }
+        val cpuBonus = if (backendName.equals("CPU", ignoreCase = true)) CPU_EXTRA_BUDGET_MILLIS else 0L
+        return (base + cpuBonus).coerceIn(MIN_BUDGET_MILLIS, MAX_BUDGET_MILLIS)
+    }
+}
+
+/**
  * Tiered translator and A2-B1 learning rewriter for headphone broadcasts:
  * - L0: Charge templates (never LLM/cloud), hidden-content notices, clean English passthrough,
  *   common phrases, validated memory LRU, validated corpus DB cache, and deterministic
@@ -142,6 +177,7 @@ class EarTranslator(
     private val cloudflareTransport: CloudflareRelayTransport? = null,
     private val localQueueTimeoutMillis: Long = DEFAULT_LOCAL_QUEUE_TIMEOUT_MILLIS,
     private val localInferenceTimeoutMillis: Long = DEFAULT_LOCAL_INFERENCE_TIMEOUT_MILLIS,
+    private val localInferenceTimeoutProvider: (() -> Long)? = null,
     private val cloudflareTimeoutMillis: Long = DEFAULT_CLOUDFLARE_TIMEOUT_MILLIS,
     private val remoteTimeoutMillis: Long = DEFAULT_REMOTE_TIMEOUT_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis
@@ -683,9 +719,12 @@ class EarTranslator(
             onLocalModelCold()
             return ModelAttempt.Failed(TranslationUnavailableReason.LOCAL_MODEL_COLD)
         }
+        val effectiveInferenceTimeoutMillis = (
+            localInferenceTimeoutProvider?.invoke() ?: localInferenceTimeoutMillis
+        ).coerceAtLeast(1L)
         val result = inferenceScheduler.run(
             queueTimeout = localQueueTimeoutMillis,
-            inferenceTimeout = localInferenceTimeoutMillis
+            inferenceTimeout = effectiveInferenceTimeoutMillis
         ) {
             localEngine.generateFreeform(
                 prompt = prompt,
@@ -715,7 +754,11 @@ class EarTranslator(
             onFailure = { failure ->
                 when (failure) {
                     is TimeoutCancellationException -> {
-                        Timber.w("event=ear_local_translation_timeout budgetMs=%d", localInferenceTimeoutMillis)
+                        Timber.w(
+                            "event=ear_local_translation_timeout budgetMs=%d backend=%s",
+                            effectiveInferenceTimeoutMillis,
+                            localEngine.activeBackendName ?: "unknown"
+                        )
                         ModelAttempt.Failed(TranslationUnavailableReason.LOCAL_INFERENCE_TIMEOUT)
                     }
                     is CancellationException -> throw failure
@@ -886,7 +929,7 @@ class EarTranslator(
     companion object {
         private const val MEMORY_CACHE_CAPACITY = 128
         const val DEFAULT_LOCAL_QUEUE_TIMEOUT_MILLIS = 1_500L
-        const val DEFAULT_LOCAL_INFERENCE_TIMEOUT_MILLIS = 3_500L
+        const val DEFAULT_LOCAL_INFERENCE_TIMEOUT_MILLIS = LocalTranslationBudgetPolicy.DEFAULT_BUDGET_MILLIS
         const val DEFAULT_CLOUDFLARE_TIMEOUT_MILLIS = 3_500L
         const val DEFAULT_REMOTE_TIMEOUT_MILLIS = 3_500L
         private const val MAX_LOCAL_OUTPUT_TOKENS = 128

@@ -138,6 +138,7 @@ class SupportBundleExporter(
             writer.endObject()
             writer.name("localModel").beginObject()
             writer.name("available").value(model != null)
+            writer.name("displayName").value(model?.displayName)
             writer.name("fileName").value(model?.file?.name)
             writer.name("sizeBytes").value(model?.sizeBytes)
             writer.name("sha256").value(model?.sha256)

@@ -10,6 +10,7 @@ import dev.ian.noticlaw.ear.EarStageOutcome
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +33,8 @@ class NotiGatewayService : NotificationListenerService() {
      * claim a slot in the inference queue.
      */
     private val pendingJobs = ConcurrentHashMap<String, Job>()
+    @Volatile
+    private var listenerConnectedAtMillis: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -45,7 +48,8 @@ class NotiGatewayService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        ListenerHealth.onConnected()
+        listenerConnectedAtMillis = System.currentTimeMillis()
+        ListenerHealth.onConnected(listenerConnectedAtMillis)
         Timber.i("event=listener_connected")
         val app = application as NotiClawApp
         app.restoreBackgroundWork()
@@ -71,6 +75,24 @@ class NotiGatewayService : NotificationListenerService() {
             return
         }
         val app = application as NotiClawApp
+        val now = System.currentTimeMillis()
+        if (
+            NotificationDeduplicator.isStaleRebindReplay(
+                postedAt = sbn.postTime,
+                listenerConnectedAt = listenerConnectedAtMillis,
+                now = now
+            )
+        ) {
+            Timber.i(
+                "event=notification_skipped reason=rebind_stale_replay package=%s key=%s postedAt=%d connectedAt=%d",
+                sbn.packageName,
+                sbn.key,
+                sbn.postTime,
+                listenerConnectedAtMillis
+            )
+            app.traceEarArrival(sbn.packageName, sbn.key, EarStageOutcome.SKIP, "rebind_stale_replay")
+            return
+        }
         val isMonitored = app.ruleRepository.isMonitored(sbn.packageName)
         val smsSource = !isMonitored && app.shouldProcessAsSmsSource(sbn.packageName)
         if (smsSource) {
@@ -112,42 +134,66 @@ class NotiGatewayService : NotificationListenerService() {
             return
         }
 
-        if (earOnly) {
-            serviceScope.launch {
-                runCatching { app.submitEarOnly(notification) }
-                    .onFailure {
-                        Timber.w(it, "event=ear_only_submit_failed package=%s key=%s", sbn.packageName, sbn.key)
-                    }
-            }
-        }
-
         if (collectCorpusOnly || earOnly) {
-            if (!collectCorpusOnly) return
-            Timber.d(
-                "event=notification_skipped reason=unmonitored corpusOnly=true package=%s key=%s",
-                sbn.packageName,
-                sbn.key
-            )
             serviceScope.launch {
-                runCatching {
-                    app.corpusRepository.collectFromNotification(
-                        notification = notification,
-                        isMonitoredApp = false
-                    )
-                }.onFailure {
-                    Timber.w(
-                        it,
-                        "event=corpus_collect_failed package=%s key=%s",
+                app.awaitDeduplicatorReady()
+                val duplicateReason = app.notificationDeduplicator.tryAcquire(
+                    notification = notification,
+                    isSmsSource = app.isSmsSource(notification.packageName)
+                )
+                if (duplicateReason != null) {
+                    Timber.i(
+                        "event=notification_deduplicated reason=%s mode=unmonitored package=%s key=%s postedAt=%d",
+                        duplicateReason.code,
                         notification.packageName,
-                        notification.key
+                        notification.key,
+                        notification.postedAt
                     )
+                    app.traceEarArrival(
+                        notification.packageName,
+                        notification.key,
+                        EarStageOutcome.SKIP,
+                        "duplicate_${duplicateReason.code}"
+                    )
+                    return@launch
+                }
+                if (earOnly) {
+                    runCatching { app.submitEarOnly(notification) }
+                        .onFailure {
+                            Timber.w(
+                                it,
+                                "event=ear_only_submit_failed package=%s key=%s",
+                                sbn.packageName,
+                                sbn.key
+                            )
+                        }
+                }
+                if (collectCorpusOnly) {
+                    Timber.d(
+                        "event=notification_skipped reason=unmonitored corpusOnly=true package=%s key=%s",
+                        sbn.packageName,
+                        sbn.key
+                    )
+                    runCatching {
+                        app.corpusRepository.collectFromNotification(
+                            notification = notification,
+                            isMonitoredApp = false
+                        )
+                    }.onFailure {
+                        Timber.w(
+                            it,
+                            "event=corpus_collect_failed package=%s key=%s",
+                            notification.packageName,
+                            notification.key
+                        )
+                    }
                 }
             }
             return
         }
 
         app.traceEarArrival(sbn.packageName, sbn.key, EarStageOutcome.PASS, "full_pipeline")
-        val job = serviceScope.launch {
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             runCatching {
                 processor.process(notification)
             }.onFailure {
@@ -171,6 +217,7 @@ class NotiGatewayService : NotificationListenerService() {
         job.invokeOnCompletion {
             pendingJobs.remove(notification.key, job)
         }
+        job.start()
     }
 
     override fun onNotificationRemoved(

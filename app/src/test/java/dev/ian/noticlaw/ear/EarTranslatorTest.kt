@@ -682,4 +682,42 @@ class EarTranslatorTest {
         assertEquals(TranslationSource.L1_LOCAL_MODEL, fourth?.source)
         assertEquals("Circuit breaker must skip CF during cooldown", 3, failingCf.calls)
     }
+
+    @Test
+    fun defaultLocalTranslationBudgetHandlesWarmQwen317bLatencyAndAdaptsByModel() = runTest {
+        assertTrue(
+            "Default local translation budget must cover 4.1s warm GPU latency",
+            EarTranslator.DEFAULT_LOCAL_INFERENCE_TIMEOUT_MILLIS >= 6_000L
+        )
+        val mib = 1024L * 1024L
+        assertEquals(5_000L, LocalTranslationBudgetPolicy.resolveBudgetMillis(500L * mib, "GPU"))
+        assertEquals(7_000L, LocalTranslationBudgetPolicy.resolveBudgetMillis(500L * mib, "CPU"))
+        assertEquals(6_500L, LocalTranslationBudgetPolicy.resolveBudgetMillis(1_400L * mib, "GPU"))
+        assertEquals(8_500L, LocalTranslationBudgetPolicy.resolveBudgetMillis(1_400L * mib, "CPU"))
+        assertEquals(8_000L, LocalTranslationBudgetPolicy.resolveBudgetMillis(2_600L * mib, "GPU"))
+        assertEquals(10_000L, LocalTranslationBudgetPolicy.resolveBudgetMillis(2_600L * mib, "CPU"))
+        assertEquals(6_000L, LocalTranslationBudgetPolicy.resolveBudgetMillis(null, "GPU"))
+
+        // Verify a 4.1s warm GPU inference succeeds under default/adaptive budget.
+        val warmQwenEngine = FakeLiteRtEngine(
+            isReady = true,
+            isLoaded = true,
+            delayMillis = 4_100L,
+            reply = "SENTENCE: Your meeting starts at ten.\nPHRASES: starts at"
+        )
+        val translator = EarTranslator(
+            localEngine = warmQwenEngine,
+            inferenceScheduler = InferenceScheduler(),
+            remoteConfig = MutableStateFlow(RemoteAiConfig()),
+            remoteTransport = FakeTransport(),
+            corpusCache = InMemoryCorpusCache(),
+            localInferenceTimeoutProvider = {
+                LocalTranslationBudgetPolicy.resolveBudgetMillis(1_400L * mib, "GPU")
+            }
+        )
+        val result = translator.translate(candidate("明天上午十点开会"), EarBriefingConfig(enabled = true))
+        assertNotNull(result)
+        assertEquals(TranslationSource.L1_LOCAL_MODEL, result?.source)
+        assertEquals("Your meeting starts at ten.", result?.englishText)
+    }
 }
