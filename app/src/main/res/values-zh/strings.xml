@@ -137,6 +137,8 @@
     <string name="forward_rule_priority_any">忽略 AI 判定</string>
     <string name="forward_rule_priority_high">仅高优先级</string>
     <string name="forward_rule_priority_normal">普通及以上</string>
+    <string name="forward_sms_source">转发短信</string>
+    <string name="forward_sms_source_desc">短信作为独立来源：同时处理短信广播和短信应用通知，同一条短信只转发一次。与监控列表是否选择短信应用无关，也不受“来源应用包名”限制。</string>
     <string name="forward_sms_hint">开发版：同时通过广播读取收到的短信，以获得卡槽信息和被通知栏隐藏的短信。</string>
     <string name="forward_sms_grant">授予短信权限</string>
     <string name="forward_sms_granted">已授予短信权限</string>
@@ -395,6 +397,7 @@
     <string name="charge_kind_auto_debit">自动扣款</string>
     <string name="charge_kind_upcoming">即将扣费</string>
     <string name="charge_kind_failed">扣款失败</string>
+    <string name="charge_kind_ongoing">持续计费</string>
     <string name="charge_rules_title">扣费提醒</string>
     <string name="charge_rules_enable">识别扣费短信</string>
     <string name="charge_rules_enable_desc">识别扣款、续费、自动扣款（美团单车、哈啰、青桔、银行扣款、各类会员订阅），优先显示金额和商家。</string>

@@ -127,4 +127,52 @@ class ChargeSmsDetectorTest {
     fun parseListAcceptsChineseAndAsciiSeparators() {
         assertEquals(listOf("扣款", "续费", "代扣", "月租"), ChargeRules.parseList("扣款, 续费，代扣\n月租；扣款"))
     }
+
+    @Test
+    fun meituanBikeOngoingBillingWithoutAmountIsDetected() {
+        val text = "【美团单车】您的订单持续计费中，若不再使用车辆，请前往 mt.cn/xxxxxx 还车。拒收请回复R"
+        val alert = ChargeSmsDetector.detect(text)
+        assertNotNull(alert)
+        assertEquals(ChargeKind.ONGOING, alert!!.kind)
+        assertNull(alert.amount)
+        assertEquals("美团单车", alert.merchant)
+        assertEquals("持续计费 · 美团单车", alert.headline())
+    }
+
+    @Test
+    fun ongoingBillingIgnoresSavedKeywordListsAndUsesSignature() {
+        // Settings saved before ongoing billing was recognized keep their old lists.
+        val saved = ChargeRules(keywords = listOf("扣款"), merchants = emptyList())
+        val alert = ChargeSmsDetector.detect(
+            "【示例出行】您的单车订单计费中，请尽快还车。拒收请回复R",
+            rules = saved
+        )
+        assertEquals(ChargeKind.ONGOING, alert?.kind)
+        assertEquals("示例出行", alert?.merchant)
+        assertEquals("持续计费 · 示例出行", alert?.headline())
+    }
+
+    @Test
+    fun ongoingBillingPhrasesAreRecognized() {
+        listOf(
+            "【哈啰】您有一笔订单未还车，系统将持续扣费",
+            "【青桔】订单计费提醒：您的骑行尚未结束",
+            "【美团单车】车辆正在计费，若已停车请上锁"
+        ).forEach { text ->
+            assertEquals(text, ChargeKind.ONGOING, ChargeSmsDetector.detect(text)?.kind)
+        }
+    }
+
+    @Test
+    fun ongoingBillingKeepsRealExclusions() {
+        assertNull(ChargeSmsDetector.detect("【美团单车】订单计费中产生的费用已退款，预计1-3个工作日到账"))
+        val custom = ChargeRules(excludeKeywords = listOf("美团"))
+        assertNull(ChargeSmsDetector.detect("【美团单车】您的订单持续计费中", rules = custom))
+        assertNull(ChargeSmsDetector.detect("【美团单车】您的订单持续计费中", rules = ChargeRules(enabled = false)))
+    }
+
+    @Test
+    fun optOutFooterStillExcludesAdverts() {
+        assertNull(ChargeSmsDetector.detect("【示例】会员续费低至5元，消费满30减10，拒收请回复R"))
+    }
 }

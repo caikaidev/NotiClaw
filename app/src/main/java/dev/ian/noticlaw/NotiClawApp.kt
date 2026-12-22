@@ -1,6 +1,7 @@
 package dev.ian.noticlaw
 
 import android.app.Application
+import android.provider.Telephony
 import dev.ian.noticlaw.ai.local.AndroidLiteRtEngine
 import dev.ian.noticlaw.ai.local.InferenceScheduler
 import dev.ian.noticlaw.ai.local.LiteRtNotificationAnalyzer
@@ -45,6 +46,7 @@ import dev.ian.noticlaw.forward.ForwardRuleMatcher
 import dev.ian.noticlaw.forward.ForwardSender
 import dev.ian.noticlaw.forward.OkHttpForwardSender
 import dev.ian.noticlaw.forward.RoomForwardQueueStore
+import dev.ian.noticlaw.forward.SmsSources
 import dev.ian.noticlaw.forward.WorkManagerForwardScheduler
 import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
 import dev.ian.noticlaw.plugin.ForwardSinkPlugin
@@ -197,7 +199,8 @@ class NotiClawApp : Application() {
             configProvider = { forwardConfigStore.config.value },
             matcher = ForwardRuleMatcher(deviceStateChecker),
             deduplicator = ForwardDeduplicator(),
-            scheduler = forwardScheduler
+            scheduler = forwardScheduler,
+            isSmsSource = ::isSmsSource
         )
         chargeAlertNotifier = ChargeAlertNotifier(this, { forwardConfigStore.config.value.charge })
         reliabilityConfigStore = ReliabilityConfigStore(this)
@@ -322,6 +325,16 @@ class NotiClawApp : Application() {
             }
         }
     }
+
+    /** True for the SMS broadcast and for the notifications of any system or default messaging app. */
+    fun isSmsSource(packageName: String): Boolean {
+        val defaultSms = runCatching { Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()
+        return SmsSources.isSmsSource(packageName, defaultSms)
+    }
+
+    /** An unmonitored notification is still processed when it is an SMS and SMS forwarding is on. */
+    fun shouldProcessAsSmsSource(packageName: String): Boolean =
+        forwardConfigStore.config.value.smsForwardAllowed && isSmsSource(packageName)
 
     /** Charge notices are forwarded on rules alone; the model verdict is not awaited. */
     private fun chargeBypassReason(notification: NormalizedNotification): String? {

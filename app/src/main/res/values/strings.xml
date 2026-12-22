@@ -137,6 +137,8 @@
     <string name="forward_rule_priority_any">Ignore AI decision</string>
     <string name="forward_rule_priority_high">High only</string>
     <string name="forward_rule_priority_normal">Normal or higher</string>
+    <string name="forward_sms_source">Forward SMS</string>
+    <string name="forward_sms_source_desc">Forward every incoming SMS, read from both the SMS broadcast and the messaging app notification, and send each message once. Works whether or not the messaging app is monitored, and is not limited by the source app package names.</string>
     <string name="forward_sms_hint">Dev build: also read incoming SMS by broadcast to get the SIM slot and messages hidden from notifications.</string>
     <string name="forward_sms_grant">Grant SMS permission</string>
     <string name="forward_sms_granted">SMS permission granted</string>
@@ -396,6 +398,7 @@
     <string name="charge_kind_auto_debit">Auto-debit</string>
     <string name="charge_kind_upcoming">Upcoming charge</string>
     <string name="charge_kind_failed">Charge failed</string>
+    <string name="charge_kind_ongoing">Ongoing charge</string>
     <string name="charge_rules_title">Charge alerts</string>
     <string name="charge_rules_enable">Detect charge messages</string>
     <string name="charge_rules_enable_desc">Recognizes debits, renewals and auto-payments (Meituan, Hello, Qingju bikes, banks, subscriptions) and shows the amount and merchant first.</string>

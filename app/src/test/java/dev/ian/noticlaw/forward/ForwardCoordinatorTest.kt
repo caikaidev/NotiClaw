@@ -14,6 +14,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import timber.log.Timber
 
 class ForwardCoordinatorTest {
     private class RecordingScheduler : ForwardScheduler {
@@ -179,5 +180,137 @@ class ForwardCoordinatorTest {
         assertEquals(sms.contentHash, posted.contentHash)
         assertEquals(ForwardSource.SMS_BROADCAST, sms.source)
         assertEquals(0, sms.simSlot)
+    }
+
+    private val meituanOngoing =
+        "【美团单车】您的订单持续计费中，若不再使用车辆，请前往 mt.cn/xxxxxx 还车。拒收请回复R"
+
+    private fun smsAppNotification(body: String, packageName: String = "com.android.mms.service") =
+        testNotification(packageName = packageName, title = "1069000000", body = body)
+            .copy(key = "0|$packageName|1|null|10000")
+
+    private fun smsBroadcast(body: String) = SmsNotifications.from("1069000000", body, 2L, 0)
+
+    private class RecordingTree : Timber.Tree() {
+        val messages = mutableListOf<String>()
+        override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+            messages += message
+        }
+    }
+
+    private fun rejectionsDuring(block: () -> Unit): List<String> {
+        val tree = RecordingTree()
+        Timber.plant(tree)
+        try {
+            block()
+        } finally {
+            Timber.uproot(tree)
+        }
+        return tree.messages.filter { it.startsWith("event=forward_plan_rejected") }
+    }
+
+    @Test
+    fun smsIsForwardedRegardlessOfSourceAppFilter() {
+        config = config.copy(rule = config.rule.copy(packages = setOf("com.tencent.mm")))
+        assertNotNull(coordinator.plan(smsAppNotification("您的快递已到驿站"), decision))
+        assertNotNull(coordinator.plan(smsBroadcast("明天下午三点开会"), decision))
+        assertNull("other apps still follow the filter", coordinator.plan(testNotification(), decision))
+    }
+
+    @Test
+    fun smsAppPackagesAreOneSourceAcrossRoms() {
+        listOf("com.android.mms", "com.android.mms.service", "com.google.android.apps.messaging").forEach {
+            assertTrue(it, SmsSources.isSmsSource(it))
+        }
+        assertTrue(SmsSources.isSmsSource(SmsNotifications.PACKAGE_NAME))
+        assertTrue(SmsSources.isSmsSource("com.example.sms", defaultSmsPackage = "com.example.sms"))
+        assertFalse(SmsSources.isSmsSource("com.example.chat", defaultSmsPackage = "com.example.sms"))
+    }
+
+    @Test
+    fun smsSwitchOffStopsBothSmsChannelsOnly() {
+        config = config.copy(smsEnabled = false)
+        assertNull(coordinator.plan(smsAppNotification("您的快递已到驿站"), decision))
+        assertNull(coordinator.plan(smsBroadcast("明天下午三点开会"), decision))
+        assertNotNull(coordinator.plan(testNotification(), decision))
+        assertFalse(config.smsForwardAllowed)
+        assertTrue(config.copy(smsEnabled = true).smsForwardAllowed)
+    }
+
+    @Test
+    fun smsBroadcastAndNotificationAreForwardedOnce() {
+        assertNotNull(coordinator.plan(smsBroadcast(meituanOngoing), decision))
+        assertNull(coordinator.plan(smsAppNotification(meituanOngoing), decision))
+
+        val other = "【示例】您的包裹已签收，如有疑问请联系客服"
+        assertNotNull(coordinator.plan(smsAppNotification(other), decision))
+        assertNull(coordinator.plan(smsBroadcast(other), decision))
+    }
+
+    @Test
+    fun ongoingBikeChargeIsForwardedAtOnceFromUnselectedSmsApp() {
+        config = config.copy(
+            rule = config.rule.copy(
+                packages = setOf("com.android.mms"),
+                keywordPattern = "never-matches",
+                onlyWhenLockedOrScreenOff = true,
+                confirmDelaySeconds = 60,
+                minPriority = Priority.HIGH
+            )
+        )
+        val plan = coordinator.plan(smsAppNotification(meituanOngoing), decision)
+        assertNotNull(plan)
+        assertTrue(plan!!.highPriority)
+        assertEquals(0L, plan.delayMillis)
+        assertEquals("持续计费 · 美团单车", plan.message.charge?.headline())
+    }
+
+    @Test
+    fun everyRejectionIsLoggedWithItsReason() {
+        fun reasonOf(block: () -> Unit): String {
+            val lines = rejectionsDuring(block)
+            assertEquals(lines.toString(), 1, lines.size)
+            return Regex("reason=(\\S+)").find(lines.single())!!.groupValues[1]
+        }
+        assertEquals("package_not_selected", reasonOf {
+            config = config.copy(rule = config.rule.copy(packages = setOf("com.other")))
+            coordinator.plan(testNotification(body = "a"), decision)
+        })
+        config = config.copy(rule = config.rule.copy(packages = emptySet()))
+        assertEquals("priority_too_low", reasonOf {
+            config = config.copy(rule = config.rule.copy(minPriority = Priority.HIGH))
+            coordinator.plan(testNotification(body = "b"), decision)
+        })
+        config = config.copy(rule = config.rule.copy(minPriority = null))
+        assertEquals("content_mismatch", reasonOf {
+            config = config.copy(rule = config.rule.copy(keywordPattern = "invoice"))
+            coordinator.plan(testNotification(body = "c"), decision)
+        })
+        config = config.copy(rule = config.rule.copy(keywordPattern = ""))
+        assertEquals("presence", reasonOf {
+            config = config.copy(rule = config.rule.copy(onlyWhenLockedOrScreenOff = true))
+            coordinator.plan(testNotification(body = "d"), decision)
+        })
+        config = config.copy(rule = config.rule.copy(onlyWhenLockedOrScreenOff = false))
+        assertEquals("duplicate", reasonOf {
+            coordinator.plan(testNotification(body = "e"), decision)
+            coordinator.plan(testNotification(body = "e"), decision)
+        })
+        assertEquals("sms_source_off", reasonOf {
+            config = config.copy(smsEnabled = false)
+            coordinator.plan(smsBroadcast("f"), decision)
+        })
+        assertEquals("targets_not_configured", reasonOf {
+            config = config.copy(rule = config.rule.copy(targets = setOf(ForwardTargetType.TELEGRAM)))
+            coordinator.plan(testNotification(body = "g"), decision)
+        })
+        assertEquals("no_targets", reasonOf {
+            config = config.copy(rule = config.rule.copy(targets = emptySet()))
+            coordinator.plan(testNotification(body = "h"), decision)
+        })
+        assertEquals("forwarding_off", reasonOf {
+            config = config.copy(enabled = false)
+            coordinator.plan(testNotification(body = "i"), decision)
+        })
     }
 }

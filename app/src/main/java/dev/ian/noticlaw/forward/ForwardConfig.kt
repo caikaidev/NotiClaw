@@ -41,10 +41,17 @@ data class ForwardConfig(
     val webhook: WebhookConfig = WebhookConfig(),
     val telegram: TelegramConfig = TelegramConfig(),
     /** Charge-notice detection; also drives the on-device alert when forwarding is off. */
-    val charge: ChargeRules = ChargeRules()
+    val charge: ChargeRules = ChargeRules(),
+    /**
+     * Forward SMS as a source of its own, independent of the monitored apps and of
+     * [ForwardRule.packages]. On by default so it follows the master switch.
+     */
+    val smsEnabled: Boolean = true
 ) {
     /** Content may leave the device only after the master switch and the disclosure. */
     val egressAllowed: Boolean get() = enabled && riskAcknowledged
+
+    val smsForwardAllowed: Boolean get() = egressAllowed && smsEnabled
 
     fun isConfigured(type: ForwardTargetType): Boolean = when (type) {
         ForwardTargetType.BARK -> bark.isConfigured
