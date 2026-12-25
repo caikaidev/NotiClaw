@@ -17,7 +17,10 @@ import dev.ian.noticlaw.domain.corpus.VocalLabLevel
  */
 @Entity(
     tableName = "corpus_entries",
-    indices = [Index(value = ["fingerprint"], unique = true)]
+    indices = [
+        Index(value = ["fingerprint"], unique = true),
+        Index(value = ["learnedDate"])
+    ]
 )
 data class CorpusEntryEntity(
     @PrimaryKey(autoGenerate = true)
@@ -43,7 +46,11 @@ data class CorpusEntryEntity(
     val sourceAppName: String? = null,
     val occurrenceCount: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
-    val lastSeenAt: Long = System.currentTimeMillis()
+    val lastSeenAt: Long = System.currentTimeMillis(),
+    // Keep the v11 learning metadata intact when updating rows from ear builds.
+    val learnedDate: String? = null,
+    val keyPhrasesJson: String? = null,
+    val learningSource: String? = null
 ) {
     fun toDomain(): CorpusItem = CorpusItem(
         id = id,
