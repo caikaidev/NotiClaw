@@ -10,55 +10,46 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import androidx.core.content.ContextCompat
 import dev.ian.noticlaw.domain.ear.ConnectedHeadphone
 import dev.ian.noticlaw.domain.ear.HeadphoneConnectionState
 import dev.ian.noticlaw.domain.ear.HeadphoneKind
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import timber.log.Timber
 import java.util.concurrent.CopyOnWriteArrayList
 
-/**
- * Monitors wired and Bluetooth headphones without requiring BLUETOOTH_CONNECT.
- *
- * - Uses AudioManager.registerAudioDeviceCallback with 300ms debounce on connect flapping.
- * - Immediately fires unplug listeners on ACTION_AUDIO_BECOMING_NOISY or headphone removal.
- * - On Android 13+ (API 33+), performs a fail-closed route double-check via
- *   getAudioDevicesForAttributes so audio never leaks to the built-in speaker.
- */
+/** Process-wide audio output monitor. No Bluetooth pairing or discovery permissions needed. */
 class HeadphoneStateMonitor(context: Context) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
-    private val mainHandler = Handler(Looper.getMainLooper())
+    // Keep unplug handling independent of UI work, including while the screen is locked.
+    private val handler = Handler(HandlerThread("EarOutputs").apply { start() }.looper)
     private val disconnectListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val updates = HeadphoneUpdates(
+        CoroutineScope(handler.asCoroutineDispatcher()),
+        ::readOutputs,
+        ::notifyDisconnect
+    )
+    val state: StateFlow<HeadphoneConnectionState> = updates.state
 
-    private val _state = MutableStateFlow(HeadphoneConnectionState())
-    val state: StateFlow<HeadphoneConnectionState> = _state.asStateFlow()
-
-    @Volatile
-    private var started = false
-
-    private val debouncedRefresh = Runnable { refreshSnapshot() }
+    private var devicesRegistered = false
+    private var noisyRegistered = false
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             if (addedDevices.any { classifyHeadphone(it) != null }) {
-                mainHandler.removeCallbacks(debouncedRefresh)
-                mainHandler.postDelayed(debouncedRefresh, DEBOUNCE_MILLIS)
+                updates.onAdded()
             }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
             val headphoneRemoved = removedDevices.any { classifyHeadphone(it) != null }
             if (headphoneRemoved) {
-                // Stop active speech immediately; never debounce unplug events.
-                mainHandler.removeCallbacks(debouncedRefresh)
-                refreshSnapshot()
+                updates.onDisconnect(noisy = false)
                 Timber.i("event=ear_headphone_removed count=%d", removedDevices.size)
-                notifyDisconnect()
             }
         }
     }
@@ -66,58 +57,54 @@ class HeadphoneStateMonitor(context: Context) {
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                updates.onDisconnect(noisy = true)
                 Timber.i("event=ear_audio_becoming_noisy")
-                refreshSnapshot()
-                notifyDisconnect()
             }
         }
     }
 
+    @Synchronized
     fun start() {
-        if (started) return
-        started = true
-        refreshSnapshot()
-        runCatching {
-            audioManager?.registerAudioDeviceCallback(deviceCallback, mainHandler)
-            ContextCompat.registerReceiver(
-                appContext,
-                becomingNoisyReceiver,
-                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-        }.onFailure {
-            Timber.w(it, "event=ear_headphone_monitor_start_failed")
+        // A failed registration must not disable the other signal or prevent later retries.
+        if (!devicesRegistered && audioManager != null) {
+            runCatching {
+                audioManager.registerAudioDeviceCallback(deviceCallback, handler)
+                devicesRegistered = true
+            }.onFailure { Timber.w(it, "event=ear_device_callback_failed") }
         }
+        if (!noisyRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    appContext,
+                    becomingNoisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    null,
+                    handler,
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                noisyRegistered = true
+            }.onFailure { Timber.w(it, "event=ear_noisy_receiver_failed") }
+        }
+        refreshSnapshot()
     }
 
     fun addDisconnectListener(listener: () -> Unit) {
         disconnectListeners.addIfAbsent(listener)
     }
 
-    fun refreshSnapshot(): HeadphoneConnectionState {
-        val manager = audioManager
-        if (manager == null) {
-            val unavailable = HeadphoneConnectionState(routeVerified = false)
-            _state.value = unavailable
-            return unavailable
-        }
-        val devices = runCatching {
-            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+    fun refreshSnapshot(): HeadphoneConnectionState = updates.refresh()
+
+    private fun readOutputs(): HeadphoneConnectionState {
+        val manager = audioManager ?: return HeadphoneConnectionState(routeVerified = false)
+        return runCatching {
+            val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 .mapNotNull(::toConnectedHeadphone)
-                .distinctBy { "${it.kind}:${it.normalizedName.lowercase()}" }
+                .distinctBy { it.id }
+            HeadphoneConnectionState(connectedDevices = devices)
         }.getOrElse { failure ->
             Timber.w(failure, "event=ear_headphone_snapshot_failed")
-            val failClosed = HeadphoneConnectionState(routeVerified = false)
-            _state.value = failClosed
-            return failClosed
+            HeadphoneConnectionState(routeVerified = false)
         }
-        val snapshot = HeadphoneConnectionState(
-            connectedDevices = devices,
-            routedToSpeaker = false,
-            routeVerified = true
-        )
-        _state.value = snapshot
-        return snapshot
     }
 
     /**
@@ -151,9 +138,11 @@ class HeadphoneStateMonitor(context: Context) {
             val routedState = HeadphoneConnectionState(
                 connectedDevices = routedHeadphones,
                 routedToSpeaker = routesToBuiltInSpeaker,
-                routeVerified = !routesToBuiltInSpeaker && routedHeadphones.isNotEmpty()
+                // A second, unknown or untrusted sink could mirror the same speech.
+                routeVerified = routedHeadphones.size == routed.size &&
+                    routedHeadphones.all { it.isTrusted(trustedBluetoothNames) }
             )
-            if (routesToBuiltInSpeaker || !routedState.hasEligibleOutput(trustedBluetoothNames)) {
+            if (!routedState.routeVerified) {
                 Timber.w(
                     "event=ear_route_blocked speaker=%s routedTypes=%s",
                     routesToBuiltInSpeaker,
@@ -176,39 +165,31 @@ class HeadphoneStateMonitor(context: Context) {
     private fun toConnectedHeadphone(device: AudioDeviceInfo): ConnectedHeadphone? {
         val kind = classifyHeadphone(device) ?: return null
         val rawName = device.productName?.toString()?.trim().orEmpty()
-        val fallbackName = when (kind) {
-            HeadphoneKind.WIRED -> "Wired headphones"
-            HeadphoneKind.BLUETOOTH -> "Bluetooth audio"
-        }
-        val displayName = ConnectedHeadphone.normalizeDeviceName(rawName.ifEmpty { fallbackName })
         return ConnectedHeadphone(
             id = "${device.id}:${device.type}",
-            name = displayName,
+            name = ConnectedHeadphone.normalizeDeviceName(rawName),
             kind = kind
         )
     }
 
-    private fun classifyHeadphone(device: AudioDeviceInfo): HeadphoneKind? {
-        if (!device.isSink) return null
-        return when (device.type) {
-            AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_USB_DEVICE -> HeadphoneKind.WIRED
+    private fun classifyHeadphone(device: AudioDeviceInfo): HeadphoneKind? =
+        headphoneKind(device.type, device.isSink)
+}
 
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> HeadphoneKind.BLUETOOTH
+// AudioDeviceInfo types are stable integer constants. Older releases simply never report
+// newer types (notably TYPE_BLE_HEADSET, available since API 31).
+internal fun headphoneKind(type: Int, isSink: Boolean): HeadphoneKind? {
+    if (!isSink) return null
+    return when (type) {
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_USB_DEVICE -> HeadphoneKind.WIRED
 
-            else -> {
-                val isHearingAid = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-                    device.type == AudioDeviceInfo.TYPE_HEARING_AID
-                val isBleHeadset = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-                if (isHearingAid || isBleHeadset) HeadphoneKind.BLUETOOTH else null
-            }
-        }
-    }
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_HEARING_AID,
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> HeadphoneKind.BLUETOOTH
 
-    private companion object {
-        const val DEBOUNCE_MILLIS = 300L
+        else -> null
     }
 }

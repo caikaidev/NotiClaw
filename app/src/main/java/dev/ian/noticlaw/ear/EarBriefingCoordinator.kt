@@ -123,6 +123,7 @@ class EarBriefingCoordinator(
         notification: NormalizedNotification,
         decision: NotificationDecision
     ): EarSubmitResult {
+        val generation = queue.generation
         val key = notification.key
         val config = configStore.config.value
         val trigger = evaluateTrigger(config, verifyRoute = false)
@@ -186,7 +187,8 @@ class EarBriefingCoordinator(
             )
         }
 
-        return when (val enqueued = queue.enqueue(candidate, maxPerMinute = config.maxPerMinute)) {
+        val enqueued = queue.enqueue(candidate, config.maxPerMinute, expectedGeneration = generation)
+        return when (enqueued) {
             is EarEnqueueResult.Dropped -> {
                 EarPipelineTrace.record(EarStage.QUEUE, EarStageOutcome.SKIP, key, enqueued.reason.name)
                 EarSubmitResult.Skipped(enqueued.reason.name.lowercase())
@@ -258,6 +260,7 @@ class EarBriefingCoordinator(
 
         // Re-verify headphones (including API 33+ audio route), screen, and audio/video state
         // immediately before speaking so we never leak to speakers or talk over active media.
+        if (item.generation != queue.generation) return
         val speakConfig = configStore.config.value
         val preSpeakTrigger = evaluateTrigger(speakConfig, verifyRoute = true)
         if (preSpeakTrigger is EarTriggerDecision.Skip) {
@@ -295,7 +298,8 @@ class EarBriefingCoordinator(
                 script = finalScript,
                 speechRate = speakConfig.speechRate,
                 verifyStillAllowed = {
-                    evaluateTrigger(configStore.config.value, verifyRoute = true) is EarTriggerDecision.Allow
+                    evaluateTrigger(configStore.config.value, verifyRoute = true) is EarTriggerDecision.Allow &&
+                        item.generation == queue.generation
                 }
             )
             val durationMs = SystemClock.elapsedRealtime() - startedAt

@@ -522,7 +522,10 @@
     <string name="ear_briefing_allow_remote_desc_inactive">Off by default. Configure and enable Remote AI in AI Model settings to use this fallback.</string>
     <string name="ear_briefing_safety_footer">Verification codes are never spoken. Phone numbers, ID numbers, long tracking digits, and URLs are stripped before translation. Heard sentences are cached in your local corpus.</string>
     <string name="ear_briefing_trusted_headsets_section">Trusted headphones</string>
-    <string name="ear_briefing_trusted_headsets_desc">Wired headphones are trusted automatically. Bluetooth devices must be added to the whitelist below so car stereos and speakers never play private messages.</string>
+    <string name="ear_briefing_trusted_headsets_desc">Wired headphones are trusted automatically. Bluetooth trust is based on the device name. Devices with the same name share trust, so avoid generic names.</string>
+    <string name="ear_briefing_connected_trusted">Connected trusted Bluetooth devices · %1$s</string>
+    <string name="ear_briefing_connected_badge">Connected</string>
+    <string name="ear_briefing_unknown_device">Unnamed audio device</string>
     <string name="ear_briefing_no_headset_connected">No wired or Bluetooth headphones currently detected.</string>
     <string name="ear_briefing_device_wired_trusted">Wired headphone · trusted automatically</string>
     <string name="ear_briefing_device_bt_trusted">Bluetooth headphone · trusted</string>
