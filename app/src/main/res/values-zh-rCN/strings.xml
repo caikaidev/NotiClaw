@@ -521,7 +521,10 @@
     <string name="ear_briefing_allow_remote_desc_inactive">默认关闭。如需启用，请先在「AI 模型」中配置并开启远程 AI。</string>
     <string name="ear_briefing_safety_footer">验证码默认永不播报；手机号、身份证号、长串单号与链接会自动脱敏。听过的句子会写入本地语料缓存复用。</string>
     <string name="ear_briefing_trusted_headsets_section">信任耳机白名单</string>
-    <string name="ear_briefing_trusted_headsets_desc">有线耳机默认信任；蓝牙设备需加入下方白名单后才允许播报，防止车载蓝牙或蓝牙音箱外放隐私消息。</string>
+    <string name="ear_briefing_trusted_headsets_desc">有线耳机默认信任。蓝牙设备按名称匹配白名单，同名设备都会被信任，请避免添加通用名称。</string>
+    <string name="ear_briefing_connected_trusted">已连接的信任蓝牙设备 · %1$s</string>
+    <string name="ear_briefing_connected_badge">已连接</string>
+    <string name="ear_briefing_unknown_device">未命名音频设备</string>
     <string name="ear_briefing_no_headset_connected">当前未检测到已连接的有线或蓝牙耳机。</string>
     <string name="ear_briefing_device_wired_trusted">有线耳机 · 默认已信任</string>
     <string name="ear_briefing_device_bt_trusted">蓝牙耳机 · 已在白名单</string>
