@@ -73,7 +73,7 @@ class EarPlaybackService : Service() {
         }
 
         val initial = buildNotification(
-            headsetReady = app.headphoneStateMonitor.state.value.hasEligibleOutput(
+            headsetReady = app.headphoneStateMonitor.refreshSnapshot().hasEligibleOutput(
                 app.earConfigStore.config.value.trustedBluetoothDevices
             ),
             speaking = app.earTtsPlayer.isSpeaking

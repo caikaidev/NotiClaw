@@ -35,6 +35,25 @@ class EarRateLimiterTest {
     )
 
     @Test
+    fun stopInvalidatesQueuedAndInFlightWorkEvenAfterReconnect() {
+        val queue = EarPlaybackQueue(clock = { now })
+        val beforeStop = queue.generation
+        queue.enqueue(candidate("first", "Sample one"))
+        val translating = checkNotNull(queue.pollNextValid())
+        queue.enqueue(candidate("next", "Sample two"))
+        queue.clear()
+        assertNull(queue.pollNextValid())
+        assertTrue(translating.generation != queue.generation)
+        val incoming = candidate("new", "Another example", conversationKey = "other")
+        assertEquals(
+            EarEnqueueResult.Dropped(EarEnqueueDropReason.PLAYBACK_STOPPED),
+            queue.enqueue(incoming, expectedGeneration = beforeStop)
+        )
+        assertTrue(queue.enqueue(incoming) is EarEnqueueResult.Enqueued)
+        assertEquals(queue.generation, queue.pollNextValid()?.generation)
+    }
+
+    @Test
     fun deduplicatesSameMessageAcrossSourcesWithinWindow() {
         val queue = EarPlaybackQueue(clock = { now })
         val first = queue.enqueue(candidate(key = "sms_bcast", text = "快递已经放到驿站了"))

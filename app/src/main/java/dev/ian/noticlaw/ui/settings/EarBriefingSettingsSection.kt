@@ -144,6 +144,7 @@ fun EarBriefingSettingsSection(
         onRefreshDevicesAndTts()
     }
 
+    val trustedBt = headphoneState.trustedBluetoothDevices(config.trustedBluetoothDevices)
     SectionCard {
         SwitchRow(
             title = stringResource(R.string.ear_briefing_enable),
@@ -152,6 +153,14 @@ fun EarBriefingSettingsSection(
             onCheckedChange = onToggleEnabled,
             modifier = Modifier.testTag("ear_briefing_enable_switch")
         )
+        if (trustedBt.isNotEmpty()) {
+            HintText(
+                text = stringResource(
+                    R.string.ear_briefing_connected_trusted,
+                    trustedBt.joinToString { it.name }
+                )
+            )
+        }
         HintText(
             text = stringResource(R.string.ear_briefing_media_rule_hint),
             color = MaterialTheme.colorScheme.primary
@@ -1155,12 +1164,8 @@ fun EarBriefingSettingsSection(
                 color = MaterialTheme.colorScheme.outline
             )
         } else {
-            val trustedBtIds = headphoneState
-                .trustedBluetoothDevices(config.trustedBluetoothDevices)
-                .map { it.id }
-                .toSet()
             headphoneState.connectedDevices.forEach { device ->
-                val isTrusted = device.kind == HeadphoneKind.WIRED || device.id in trustedBtIds
+                val isTrusted = device.isTrusted(config.trustedBluetoothDevices)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1168,7 +1173,7 @@ fun EarBriefingSettingsSection(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = device.name,
+                            text = device.name.ifBlank { stringResource(R.string.ear_briefing_unknown_device) },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
@@ -1187,6 +1192,7 @@ fun EarBriefingSettingsSection(
                     }
                     if (device.kind == HeadphoneKind.BLUETOOTH && !isTrusted) {
                         FilledTonalButton(
+                            enabled = device.normalizedName.isNotEmpty(),
                             onClick = { onTrustBluetoothDevice(device.normalizedName) },
                             modifier = Modifier.testTag("ear_trust_current_bt_button")
                         ) {
@@ -1229,6 +1235,9 @@ fun EarBriefingSettingsSection(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f)
                     )
+                    if (trustedBt.any { it.normalizedName.equals(name, ignoreCase = true) }) {
+                        Tag(text = stringResource(R.string.ear_briefing_connected_badge))
+                    }
                     IconButton(
                         onClick = { onRemoveTrustedBluetoothDevice(name) },
                         modifier = Modifier.testTag("ear_remove_bt_$name")

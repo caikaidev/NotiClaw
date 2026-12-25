@@ -48,6 +48,7 @@ class AndroidTtsPlayer(
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val powerManager = appContext.getSystemService(PowerManager::class.java)
     private val speakMutex = Mutex()
+    private val enqueueLock = Any()
     private val pendingUtterances = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val speakingFlag = AtomicBoolean(false)
 
@@ -120,7 +121,7 @@ class AndroidTtsPlayer(
      */
     override fun stop() {
         speakingFlag.set(false)
-        runCatching { tts?.stop() }
+        synchronized(enqueueLock) { runCatching { tts?.stop() } }
         val keys = pendingUtterances.keys.toList()
         keys.forEach { key ->
             pendingUtterances.remove(key)?.complete(false)
@@ -315,7 +316,6 @@ class AndroidTtsPlayer(
     ): Boolean = withContext(Dispatchers.Default) {
         val utteranceId = "ear_utt_${UUID.randomUUID()}"
         val done = CompletableDeferred<Boolean>()
-        pendingUtterances[utteranceId] = done
 
         val params = Bundle().apply {
             // Strictly prohibit cloud synthesis so notification text stays on-device.
@@ -325,7 +325,13 @@ class AndroidTtsPlayer(
         }
 
         engine.voice = voice
-        val enqueueStatus = engine.speak(text, queueMode, params, utteranceId)
+        // An unplug can occur while switching dispatchers or preparing the voice. Either
+        // stop() wins and we skip the utterance, or it flushes this enqueue afterwards.
+        val enqueueStatus = synchronized(enqueueLock) {
+            if (!speakingFlag.get()) return@withContext false
+            pendingUtterances[utteranceId] = done
+            engine.speak(text, queueMode, params, utteranceId)
+        }
         if (enqueueStatus != TextToSpeech.SUCCESS) {
             pendingUtterances.remove(utteranceId)
             Timber.w("event=ear_tts_speak_enqueue_failed status=%d", enqueueStatus)
