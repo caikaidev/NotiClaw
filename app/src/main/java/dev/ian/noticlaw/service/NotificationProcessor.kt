@@ -32,7 +32,8 @@ class NotificationProcessor(
     private val forwardSinkPlugin: ForwardSinkPlugin? = null,
     private val isForwardSinkEnabled: () -> Boolean = { true },
     private val chargeAlertNotifier: ChargeAlertNotifier? = null,
-    private val deferredModelAnalyzer: DeferredModelAnalyzer? = null
+    private val deferredModelAnalyzer: DeferredModelAnalyzer? = null,
+    private val onDeferredDecision: ((NormalizedNotification, NotificationDecision) -> Unit)? = null
 ) {
     suspend fun process(notification: NormalizedNotification) {
         val processingStartedAt = System.currentTimeMillis()
@@ -227,6 +228,8 @@ class NotificationProcessor(
             summary = decision.summary,
             modelDurationMillis = decision.modelDurationMillis
         )
+        runCatching { onDeferredDecision?.invoke(notification, decision) }
+            .onFailure { Timber.w(it, "event=deferred_decision_callback_failed key=%s", notification.key) }
         if (alreadyForwarded || !isForwardSinkEnabled()) return
         val coordinator = forwardCoordinator ?: return
         val plan = runCatching { coordinator.plan(notification, decision) }

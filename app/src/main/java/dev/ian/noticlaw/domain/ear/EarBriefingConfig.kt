@@ -1,0 +1,94 @@
+package dev.ian.noticlaw.domain.ear
+
+enum class EarPlaybackMode {
+    /** Natural spoken English only (default for active listening). */
+    ENGLISH_ONLY,
+
+    /** Spoken English first, followed by a brief Chinese meaning. */
+    ENGLISH_THEN_BRIEF_ZH
+}
+
+enum class HeadphoneKind {
+    WIRED,
+    BLUETOOTH
+}
+
+data class ConnectedHeadphone(
+    val id: String,
+    val name: String,
+    val kind: HeadphoneKind
+) {
+    val normalizedName: String
+        get() = normalizeDeviceName(name)
+
+    companion object {
+        fun normalizeDeviceName(raw: String): String =
+            raw.trim().replace(Regex("""\s+"""), " ")
+    }
+}
+
+data class HeadphoneConnectionState(
+    val connectedDevices: List<ConnectedHeadphone> = emptyList(),
+    val routedToSpeaker: Boolean = false,
+    val routeVerified: Boolean = true
+) {
+    val hasWiredHeadphone: Boolean
+        get() = connectedDevices.any { it.kind == HeadphoneKind.WIRED }
+
+    fun trustedBluetoothDevices(trustedNames: Set<String>): List<ConnectedHeadphone> {
+        val normalizedTrusted = trustedNames
+            .map(ConnectedHeadphone::normalizeDeviceName)
+            .filter(String::isNotEmpty)
+            .map(String::lowercase)
+            .toSet()
+        return connectedDevices.filter { device ->
+            device.kind == HeadphoneKind.BLUETOOTH &&
+                device.normalizedName.lowercase() in normalizedTrusted
+        }
+    }
+
+    fun untrustedBluetoothDevices(trustedNames: Set<String>): List<ConnectedHeadphone> {
+        val trustedIds = trustedBluetoothDevices(trustedNames).map(ConnectedHeadphone::id).toSet()
+        return connectedDevices.filter { it.kind == HeadphoneKind.BLUETOOTH && it.id !in trustedIds }
+    }
+
+    fun hasEligibleOutput(trustedNames: Set<String>): Boolean =
+        hasWiredHeadphone || trustedBluetoothDevices(trustedNames).isNotEmpty()
+}
+
+enum class AudioEnvironmentStatus {
+    /** Safe and quiet: no call, navigation, audio, or video playback detected. */
+    IDLE,
+
+    /** Active phone call, VoIP call, or ringtone. */
+    ACTIVE_CALL,
+
+    /** Active turn-by-turn navigation guidance. */
+    ACTIVE_NAVIGATION,
+
+    /** Active audio or video playback (music, podcast, video, media session). */
+    ACTIVE_MEDIA,
+
+    /** Playback state could not be reliably verified (fail closed). */
+    UNVERIFIABLE
+}
+
+data class EarBriefingConfig(
+    val enabled: Boolean = false,
+    val playbackMode: EarPlaybackMode = EarPlaybackMode.ENGLISH_ONLY,
+    val onlyWhenLockedOrScreenOff: Boolean = true,
+    val onlyHighPriority: Boolean = false,
+    val filterGroupChats: Boolean = true,
+    val maskChargeAmounts: Boolean = false,
+    val allowRemoteTranslation: Boolean = false,
+    val speechRate: Float = DEFAULT_SPEECH_RATE,
+    val trustedBluetoothDevices: Set<String> = emptySet(),
+    val maxPerMinute: Int = DEFAULT_MAX_PER_MINUTE
+) {
+    companion object {
+        const val DEFAULT_SPEECH_RATE = 1.0f
+        const val MIN_SPEECH_RATE = 0.75f
+        const val MAX_SPEECH_RATE = 1.4f
+        const val DEFAULT_MAX_PER_MINUTE = 6
+    }
+}
