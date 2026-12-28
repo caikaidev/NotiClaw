@@ -48,7 +48,16 @@ import dev.ian.noticlaw.forward.OkHttpForwardSender
 import dev.ian.noticlaw.forward.RoomForwardQueueStore
 import dev.ian.noticlaw.forward.SmsSources
 import dev.ian.noticlaw.forward.WorkManagerForwardScheduler
+import dev.ian.noticlaw.ear.AndroidAudioEnvironmentSource
+import dev.ian.noticlaw.ear.AndroidTtsPlayer
+import dev.ian.noticlaw.ear.AudioEnvironmentGuard
+import dev.ian.noticlaw.ear.EarBriefingCoordinator
+import dev.ian.noticlaw.ear.EarConfigStore
+import dev.ian.noticlaw.ear.EarCorpusCache
+import dev.ian.noticlaw.ear.EarTranslator
+import dev.ian.noticlaw.ear.HeadphoneStateMonitor
 import dev.ian.noticlaw.plugin.CorpusCollectorSinkPlugin
+import dev.ian.noticlaw.plugin.EarBriefingSinkPlugin
 import dev.ian.noticlaw.plugin.ForwardSinkPlugin
 import dev.ian.noticlaw.plugin.PluginConfigStore
 import dev.ian.noticlaw.plugin.PluginRegistry
@@ -130,6 +139,18 @@ class NotiClawApp : Application() {
     lateinit var reliabilityConfigStore: ReliabilityConfigStore
         private set
     lateinit var deferredModelAnalyzer: DeferredModelAnalyzer
+        private set
+    lateinit var earConfigStore: EarConfigStore
+        private set
+    lateinit var headphoneStateMonitor: HeadphoneStateMonitor
+        private set
+    lateinit var earTtsPlayer: AndroidTtsPlayer
+        private set
+    lateinit var earTranslator: EarTranslator
+        private set
+    lateinit var earBriefingCoordinator: EarBriefingCoordinator
+        private set
+    lateinit var earBriefingSinkPlugin: EarBriefingSinkPlugin
         private set
     private val warmUpRunning = AtomicBoolean(false)
 
@@ -233,6 +254,59 @@ class NotiClawApp : Application() {
             forwardCoordinator = forwardCoordinator,
             database = database
         )
+        earConfigStore = EarConfigStore(this)
+        headphoneStateMonitor = HeadphoneStateMonitor(this)
+        val audioEnvironmentGuard = AudioEnvironmentGuard(AndroidAudioEnvironmentSource(this))
+        earTtsPlayer = AndroidTtsPlayer(this)
+        earTranslator = EarTranslator(
+            localEngine = localModelEngine,
+            inferenceScheduler = inferenceScheduler,
+            remoteConfig = remoteAiConfigStore.config,
+            remoteTransport = remoteTransport,
+            corpusCache = object : EarCorpusCache {
+                override suspend fun findEnglishByFingerprint(fingerprint: String): String? =
+                    corpusRepository.findCachedEnglishByFingerprint(fingerprint)
+
+                override suspend fun recordBriefingTranslation(
+                    chineseText: String,
+                    englishText: String,
+                    sourcePackage: String,
+                    sourceAppName: String?,
+                    timestamp: Long
+                ) {
+                    corpusRepository.recordEarBriefingTranslation(
+                        chineseText = chineseText,
+                        englishText = englishText,
+                        sourcePackage = sourcePackage,
+                        sourceAppName = sourceAppName,
+                        timestamp = timestamp
+                    )
+                }
+            },
+            onLocalModelCold = { warmUpLocalModel(reason = "ear_briefing") },
+            egressPolicyProvider = {
+                DataEgressPolicy(
+                    remoteNetworkAllowed = routingAnalyzer.isRemoteActive,
+                    forwardAllowed = forwardConfigStore.config.value.egressAllowed
+                )
+            }
+        )
+        earBriefingCoordinator = EarBriefingCoordinator(
+            context = this,
+            scope = applicationScope,
+            configStore = earConfigStore,
+            headphoneMonitor = headphoneStateMonitor,
+            audioGuard = audioEnvironmentGuard,
+            deviceStateChecker = deviceStateChecker,
+            translator = earTranslator,
+            ttsPlayer = earTtsPlayer,
+            chargeRulesProvider = { forwardConfigStore.config.value.charge },
+            onPluginEnabledSync = { enabled ->
+                pluginConfigStore.setPluginEnabled(EarBriefingSinkPlugin.PLUGIN_ID, enabled)
+            }
+        )
+        earBriefingCoordinator.startMonitoring()
+        earBriefingSinkPlugin = EarBriefingSinkPlugin(earBriefingCoordinator)
         pluginRegistry = PluginRegistry(
             initialPlugins = listOf(
                 TextNormalizerEnricherPlugin(),
@@ -257,7 +331,8 @@ class NotiClawApp : Application() {
                 CorpusCollectorSinkPlugin(
                     corpusRepository = corpusRepository,
                     messageSampleRepository = messageSampleRepository
-                )
+                ),
+                earBriefingSinkPlugin
             )
         )
         pluginOrchestrator = PluginOrchestrator(
@@ -300,6 +375,18 @@ class NotiClawApp : Application() {
                     ForwardSinkPlugin.PLUGIN_ID,
                     pluginConfigStore.config.value
                 )
+            },
+            onDeferredDecision = { notification, decision ->
+                if (
+                    earConfigStore.config.value.enabled &&
+                    earConfigStore.config.value.onlyHighPriority &&
+                    pluginRegistry.isPluginEnabled(
+                        EarBriefingSinkPlugin.PLUGIN_ID,
+                        pluginConfigStore.config.value
+                    )
+                ) {
+                    earBriefingCoordinator.submit(notification, decision)
+                }
             }
         )
 

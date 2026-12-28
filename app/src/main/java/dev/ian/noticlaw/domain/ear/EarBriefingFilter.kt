@@ -1,0 +1,217 @@
+package dev.ian.noticlaw.domain.ear
+
+import dev.ian.noticlaw.domain.analyzer.NotificationDecision
+import dev.ian.noticlaw.domain.analyzer.Priority
+import dev.ian.noticlaw.domain.corpus.ChineseCorpusProcessor
+import dev.ian.noticlaw.domain.message.ChargeAlert
+import dev.ian.noticlaw.domain.message.ChargeRules
+import dev.ian.noticlaw.domain.message.ChargeSmsDetector
+import dev.ian.noticlaw.domain.message.MessagePatterns
+import dev.ian.noticlaw.domain.notification.NormalizedNotification
+import dev.ian.noticlaw.domain.notification.ObservationStatus
+
+enum class EarFilterRejectReason {
+    INCOMPLETE_OBSERVATION,
+    PRIORITY_TOO_LOW,
+    VERIFICATION_CODE,
+    GROUP_CHAT,
+    SYSTEM_NOISE_OR_FRAGMENT,
+    EMPTY_AFTER_SANITIZATION
+}
+
+data class EarBriefingCandidate(
+    val notificationKey: String,
+    val packageName: String,
+    val appName: String?,
+    val conversationKey: String,
+    val sender: String?,
+    val sanitizedText: String,
+    val briefChineseSummary: String?,
+    val chargeAlert: ChargeAlert?,
+    val priority: Priority,
+    val postedAt: Long
+)
+
+sealed interface EarFilterOutcome {
+    data class Accepted(val candidate: EarBriefingCandidate) : EarFilterOutcome
+    data class Rejected(val reason: EarFilterRejectReason) : EarFilterOutcome
+}
+
+/**
+ * Filters notifications for ear briefing with strict safety guardrails:
+ * - Fails open (skips) on redacted, empty, structure-only, or media-only observations.
+ * - Blocks verification codes by default.
+ * - Detects charge alerts deterministically so amounts never pass through an LLM.
+ * - Filters noisy group chats and short/system fragments.
+ * - Strips PII before returning a candidate.
+ */
+object EarBriefingFilter {
+
+    private val SYSTEM_NOISE_PATTERNS = listOf(
+        Regex("""^\d+\s*条新消息$"""),
+        Regex("""^\[?(图片|表情|语音|视频|文件|链接|位置|动画表情|语音通话|视频通话|红包|转账)]?$"""),
+        Regex("""^(正在运行|点击查看|点击打开|查看详情|新消息提醒|已连接|正在下载|下载完成|更新可用)[。！!.…]*$"""),
+        Regex("""^\d+\s*个联系人发来\s*\d+\s*条消息$"""),
+        Regex("""^\[?(photo|image|sticker|voice message|video|file|location)]?$""", RegexOption.IGNORE_CASE)
+    )
+
+    private val TRIVIAL_FRAGMENTS = setOf(
+        "嗯", "哦", "噢", "啊", "哈", "哈哈", "哈哈哈", "好", "好的", "行", "ok", "okay", "1", "收到"
+    )
+
+    private val NOTIFICATION_COUNT_PREFIX = Regex("""^\[\d+条]\s*""")
+    private val GROUP_SENDER_LINE = Regex("""^[^\s:：]{1,16}\s*[:：]\s*(.+)$""")
+    private val GROUP_TITLE_MARKER = Regex("""\(\d+\)$|（\d+）$|群$""")
+    private val MENTION_ME_PATTERN = Regex("""@我|@所有人|@all\b""", RegexOption.IGNORE_CASE)
+
+    fun filter(
+        notification: NormalizedNotification,
+        decision: NotificationDecision,
+        config: EarBriefingConfig,
+        chargeRules: ChargeRules = ChargeRules()
+    ): EarFilterOutcome {
+        val status = notification.observation.status
+        if (
+            status == ObservationStatus.REDACTED ||
+            status == ObservationStatus.EMPTY ||
+            status == ObservationStatus.STRUCTURE_ONLY ||
+            status == ObservationStatus.MEDIA_ONLY
+        ) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.INCOMPLETE_OBSERVATION)
+        }
+
+        val rawTitle = notification.displayTitle()?.trim()
+        val rawBody = extractPrimaryBody(notification)
+        val combinedRaw = listOfNotNull(rawTitle, rawBody).joinToString(" ").trim()
+        if (combinedRaw.isEmpty()) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.EMPTY_AFTER_SANITIZATION)
+        }
+
+        if (MessagePatterns.isVerificationCode(combinedRaw)) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.VERIFICATION_CODE)
+        }
+
+        // Charge notices are deterministic alerts and bypass priority/group suppression.
+        val chargeAlert = ChargeSmsDetector.detect(
+            text = rawBody ?: combinedRaw,
+            sender = rawTitle,
+            rules = chargeRules
+        )
+        if (chargeAlert != null) {
+            val sanitizedChargeText = EarPiiSanitizer.sanitizeForTranslation(
+                input = rawBody ?: combinedRaw,
+                maskAmounts = config.maskChargeAmounts
+            )
+            return EarFilterOutcome.Accepted(
+                EarBriefingCandidate(
+                    notificationKey = notification.key,
+                    packageName = notification.packageName,
+                    appName = notification.appName,
+                    conversationKey = buildConversationKey(notification.packageName, rawTitle),
+                    sender = EarPiiSanitizer.sanitizeSender(rawTitle),
+                    sanitizedText = sanitizedChargeText.ifEmpty { chargeAlert.headline() },
+                    briefChineseSummary = if (config.maskChargeAmounts) null else chargeAlert.headline(),
+                    chargeAlert = chargeAlert,
+                    priority = Priority.HIGH,
+                    postedAt = notification.postedAt
+                )
+            )
+        }
+
+        if (config.onlyHighPriority && decision.priority != Priority.HIGH) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.PRIORITY_TOO_LOW)
+        }
+
+        val effectiveBody = rawBody ?: rawTitle.orEmpty()
+        val isGroup = isLikelyGroupChat(notification, rawTitle, effectiveBody)
+        val hasDirectMention = MENTION_ME_PATTERN.containsMatchIn(effectiveBody)
+        if (config.filterGroupChats && isGroup && !hasDirectMention && decision.priority != Priority.HIGH) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.GROUP_CHAT)
+        }
+
+        val unwrappedBody = unwrapNotificationPrefixes(effectiveBody)
+        if (SYSTEM_NOISE_PATTERNS.any { it.matches(unwrappedBody) }) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.SYSTEM_NOISE_OR_FRAGMENT)
+        }
+
+        val sanitized = EarPiiSanitizer.sanitizeForTranslation(unwrappedBody)
+        if (sanitized.isEmpty()) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.EMPTY_AFTER_SANITIZATION)
+        }
+
+        val effectiveChars = sanitized.count { it.isLetterOrDigit() || ChineseCorpusProcessor.countCjkChars(it.toString()) > 0 }
+        val normalizedLower = sanitized.trimEnd('.', '。', '!', '！', '?', '？').lowercase()
+        if (effectiveChars < 2 || normalizedLower in TRIVIAL_FRAGMENTS) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.SYSTEM_NOISE_OR_FRAGMENT)
+        }
+
+        val sender = EarPiiSanitizer.sanitizeSender(
+            notification.messages.lastOrNull()?.sender ?: rawTitle
+        )
+        return EarFilterOutcome.Accepted(
+            EarBriefingCandidate(
+                notificationKey = notification.key,
+                packageName = notification.packageName,
+                appName = notification.appName,
+                conversationKey = buildConversationKey(notification.packageName, rawTitle),
+                sender = sender,
+                sanitizedText = sanitized,
+                briefChineseSummary = if (ChineseCorpusProcessor.countCjkChars(sanitized) >= 2) {
+                    sanitized
+                } else {
+                    null
+                },
+                chargeAlert = null,
+                priority = decision.priority,
+                postedAt = notification.postedAt
+            )
+        )
+    }
+
+    private fun extractPrimaryBody(notification: NormalizedNotification): String? {
+        val lastMessage = notification.messages
+            .lastOrNull { !it.text.isNullOrBlank() }
+            ?.text
+            ?.trim()
+        if (!lastMessage.isNullOrEmpty()) return lastMessage
+
+        notification.bigText?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+        notification.body?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+        return notification.textLines.lastOrNull(String::isNotBlank)?.trim()
+    }
+
+    private fun isLikelyGroupChat(
+        notification: NormalizedNotification,
+        rawTitle: String?,
+        body: String
+    ): Boolean {
+        val distinctSenders = notification.messages
+            .mapNotNull { it.sender?.trim()?.takeIf(String::isNotEmpty) }
+            .distinct()
+        if (distinctSenders.size >= 2) return true
+        if (rawTitle != null && GROUP_TITLE_MARKER.containsMatchIn(rawTitle)) return true
+        if (NOTIFICATION_COUNT_PREFIX.containsMatchIn(body)) return true
+        val trimmedBody = NOTIFICATION_COUNT_PREFIX.replace(body.trim(), "")
+        if (rawTitle != null && GROUP_SENDER_LINE.matches(trimmedBody)) {
+            val prefix = trimmedBody.substringBefore(':').substringBefore('：').trim()
+            if (prefix.isNotEmpty() && !prefix.equals(rawTitle, ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun unwrapNotificationPrefixes(raw: String): String {
+        var text = NOTIFICATION_COUNT_PREFIX.replace(raw.trim(), "").trim()
+        GROUP_SENDER_LINE.matchEntire(text)?.let { match ->
+            val remainder = match.groupValues[1].trim()
+            if (remainder.length >= 2) {
+                text = remainder
+            }
+        }
+        return text
+    }
+
+    private fun buildConversationKey(packageName: String, title: String?): String =
+        "$packageName|${title?.trim().orEmpty().lowercase()}"
+}

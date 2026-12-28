@@ -118,6 +118,7 @@ private enum class SettingsPage(
     APPS("apps", R.string.monitored_apps_title),
     MODEL("model", R.string.settings_model_title),
     FORWARD("forward", R.string.forward_section_title),
+    EAR_BRIEFING("ear_briefing", R.string.ear_briefing_title),
     PLUGINS("plugins", R.string.settings_plugins_title),
     PRIVACY("privacy", R.string.settings_privacy_title);
 
@@ -147,6 +148,10 @@ fun SettingsScreen(
     val remoteAiConfig by viewModel.remoteAiConfig.collectAsStateWithLifecycle()
     val forwardConfig by viewModel.forwardConfig.collectAsStateWithLifecycle()
     val forwardTestState by viewModel.forwardTestState.collectAsStateWithLifecycle()
+    val earBriefingConfig by viewModel.earBriefingConfig.collectAsStateWithLifecycle()
+    val headphoneState by viewModel.headphoneState.collectAsStateWithLifecycle()
+    val earTtsStatus by viewModel.earTtsStatus.collectAsStateWithLifecycle()
+    val earTtsTestState by viewModel.earTtsTestState.collectAsStateWithLifecycle()
     val plugins by viewModel.plugins.collectAsStateWithLifecycle()
     val enabledPluginCount = remember(plugins) { plugins.count { it.enabled } }
     val remoteActive = RoutingAnalyzer.isRemoteActive(remoteAiConfig)
@@ -220,6 +225,9 @@ fun SettingsScreen(
                         forwardSummary = stringResource(
                             if (forwardConfig.enabled) R.string.status_enabled else R.string.status_disabled
                         ),
+                        earBriefingSummary = stringResource(
+                            if (earBriefingConfig.enabled) R.string.status_enabled else R.string.status_disabled
+                        ),
                         pluginsSummary = stringResource(
                             R.string.settings_plugins_summary,
                             enabledPluginCount,
@@ -257,6 +265,21 @@ fun SettingsScreen(
                             onTest = viewModel::testForward
                         )
                     }
+                    SettingsPage.EAR_BRIEFING -> SettingsPageColumn {
+                        EarBriefingSettingsSection(
+                            config = earBriefingConfig,
+                            headphoneState = headphoneState,
+                            ttsStatus = earTtsStatus,
+                            ttsTestState = earTtsTestState,
+                            remoteAiActive = remoteActive,
+                            onToggleEnabled = viewModel::setEarBriefingEnabled,
+                            onUpdateConfig = viewModel::updateEarBriefingConfig,
+                            onTrustBluetoothDevice = viewModel::addTrustedBluetoothDevice,
+                            onRemoveTrustedBluetoothDevice = viewModel::removeTrustedBluetoothDevice,
+                            onRefreshDevicesAndTts = viewModel::refreshEarBriefingStatus,
+                            onTestTts = viewModel::testEarBriefingTts
+                        )
+                    }
                     SettingsPage.PLUGINS -> SettingsPageColumn {
                         PluginSettingsSection(
                             plugins = plugins,
@@ -292,6 +315,7 @@ private fun SettingsHub(
     monitoredSummary: String,
     modelSummary: String,
     forwardSummary: String,
+    earBriefingSummary: String,
     pluginsSummary: String,
     privacySummary: String,
     permissionsSummary: String,
@@ -333,6 +357,14 @@ private fun SettingsHub(
                 summary = forwardSummary,
                 onClick = { onOpen(SettingsPage.FORWARD) },
                 modifier = Modifier.testTag("settings_forward_row")
+            )
+            GroupDivider()
+            NavigationRow(
+                icon = ImageVector.vectorResource(R.drawable.ic_headphones),
+                title = stringResource(SettingsPage.EAR_BRIEFING.titleRes),
+                summary = earBriefingSummary,
+                onClick = { onOpen(SettingsPage.EAR_BRIEFING) },
+                modifier = Modifier.testTag("settings_ear_briefing_row")
             )
             GroupDivider()
             NavigationRow(

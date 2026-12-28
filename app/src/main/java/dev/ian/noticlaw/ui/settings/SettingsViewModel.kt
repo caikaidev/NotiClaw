@@ -11,12 +11,16 @@ import dev.ian.noticlaw.ai.local.ModelHealthChecker
 import dev.ian.noticlaw.ai.remote.ChatCompletionRequest
 import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.data.local.PackageStat
+import dev.ian.noticlaw.domain.ear.EarBriefingConfig
+import dev.ian.noticlaw.domain.ear.HeadphoneConnectionState
 import dev.ian.noticlaw.domain.rules.RuleConfiguration
+import dev.ian.noticlaw.ear.TtsEngineStatus
 import dev.ian.noticlaw.forward.ForwardConfig
 import dev.ian.noticlaw.forward.ForwardMessage
 import dev.ian.noticlaw.forward.ForwardSendResult
 import dev.ian.noticlaw.forward.ForwardSource
 import dev.ian.noticlaw.forward.ForwardTargetType
+import dev.ian.noticlaw.plugin.EarBriefingSinkPlugin
 import dev.ian.noticlaw.plugin.PluginDescriptor
 import dev.ian.noticlaw.privacy.DataEgressPolicy
 import dev.ian.noticlaw.privacy.DataEgressRequest
@@ -76,6 +80,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _forwardTestState = MutableStateFlow<ForwardTestState>(ForwardTestState.Idle)
     val forwardConfig: StateFlow<ForwardConfig> = app.forwardConfigStore.config
     val forwardTestState: StateFlow<ForwardTestState> = _forwardTestState.asStateFlow()
+    private val _earTtsTestState = MutableStateFlow<EarTtsTestState>(EarTtsTestState.Idle)
+    val earBriefingConfig: StateFlow<EarBriefingConfig> = app.earConfigStore.config
+    val headphoneState: StateFlow<HeadphoneConnectionState> = app.headphoneStateMonitor.state
+    val earTtsStatus: StateFlow<TtsEngineStatus> = app.earTtsPlayer.status
+    val earTtsTestState: StateFlow<EarTtsTestState> = _earTtsTestState.asStateFlow()
     val plugins: StateFlow<List<PluginDescriptor>> = app.pluginConfigStore.config
         .map { config -> app.pluginRegistry.descriptors(config) }
         .stateIn(
@@ -281,8 +290,50 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setPluginEnabled(pluginId: String, enabled: Boolean) {
-        app.pluginConfigStore.setPluginEnabled(pluginId, enabled)
+        if (pluginId == EarBriefingSinkPlugin.PLUGIN_ID) {
+            app.earBriefingCoordinator.setEnabledFromUser(enabled)
+        } else {
+            app.pluginConfigStore.setPluginEnabled(pluginId, enabled)
+        }
         Timber.i("event=plugin_toggled pluginId=%s enabled=%s", pluginId, enabled)
+    }
+
+    fun setEarBriefingEnabled(enabled: Boolean) {
+        app.earBriefingCoordinator.setEnabledFromUser(enabled)
+        Timber.i("event=ear_briefing_toggled enabled=%s", enabled)
+    }
+
+    fun updateEarBriefingConfig(transform: (EarBriefingConfig) -> EarBriefingConfig) {
+        app.earConfigStore.update(transform)
+    }
+
+    fun addTrustedBluetoothDevice(name: String) {
+        app.earConfigStore.addTrustedBluetoothDevice(name)
+        Timber.i("event=ear_trusted_bt_added")
+    }
+
+    fun removeTrustedBluetoothDevice(name: String) {
+        app.earConfigStore.removeTrustedBluetoothDevice(name)
+        Timber.i("event=ear_trusted_bt_removed")
+    }
+
+    fun refreshEarBriefingStatus() {
+        app.headphoneStateMonitor.refreshSnapshot()
+        app.earTtsPlayer.refreshStatus()
+    }
+
+    fun testEarBriefingTts() {
+        if (_earTtsTestState.value is EarTtsTestState.Speaking) return
+        viewModelScope.launch {
+            _earTtsTestState.value = EarTtsTestState.Speaking
+            val rate = app.earConfigStore.config.value.speechRate
+            val ok = app.earTtsPlayer.speakTestSample(rate)
+            _earTtsTestState.value = if (ok) {
+                EarTtsTestState.Success
+            } else {
+                EarTtsTestState.Failure
+            }
+        }
     }
 
     fun movePlugin(pluginId: String, moveUp: Boolean) {
@@ -297,6 +348,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun resetPluginDefaults() {
         app.pluginConfigStore.resetDefaults()
+        app.earBriefingCoordinator.setEnabledFromUser(false)
         Timber.i("event=plugins_reset_defaults")
     }
 
@@ -338,6 +390,13 @@ sealed interface ForwardTestState {
     data class Running(val target: ForwardTargetType) : ForwardTestState
     data class Success(val target: ForwardTargetType) : ForwardTestState
     data class Failure(val target: ForwardTargetType, val reason: String) : ForwardTestState
+}
+
+sealed interface EarTtsTestState {
+    data object Idle : EarTtsTestState
+    data object Speaking : EarTtsTestState
+    data object Success : EarTtsTestState
+    data object Failure : EarTtsTestState
 }
 
 private const val NANOS_PER_MILLISECOND = 1_000_000L

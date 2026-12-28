@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.navigation.compose.rememberNavController
+import dev.ian.noticlaw.ear.EarPlaybackService
 import dev.ian.noticlaw.service.KeepAliveService
 import dev.ian.noticlaw.ui.navigation.NotiClawNavGraph
 import dev.ian.noticlaw.ui.theme.NotiClawTheme
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
         // service that a background start could not bring back.
         val app = application as NotiClawApp
         KeepAliveService.sync(this, app.reliabilityConfigStore.config.value.keepAliveEnabled)
+        EarPlaybackService.sync(this, app.earConfigStore.config.value.enabled)
     }
 
     private fun consumeOpenStatus(intent: Intent?) {

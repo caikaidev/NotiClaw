@@ -437,6 +437,98 @@ class CorpusRepository(
             }
     }
 
+    /**
+     * Looks up an already-translated English sentence in `corpus_entries` by Chinese fingerprint
+     * so Ear Briefing can reuse existing translations at zero latency.
+     */
+    suspend fun findCachedEnglishByFingerprint(fingerprint: String): String? =
+        withContext(Dispatchers.IO) {
+            if (fingerprint.isBlank()) return@withContext null
+            corpusDao.findByFingerprint(fingerprint)
+                ?.englishText
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+        }
+
+    /**
+     * Writes an Ear Briefing Chinese/English pair back into `corpus_entries` so listened
+     * notifications become reusable cache entries and VocalLab speaking material.
+     */
+    suspend fun recordEarBriefingTranslation(
+        chineseText: String,
+        englishText: String,
+        sourcePackage: String,
+        sourceAppName: String?,
+        timestamp: Long
+    ) = withContext(Dispatchers.IO) {
+        val cleanedZh = chineseText.trim()
+        val cleanedEn = englishText.trim()
+        if (cleanedZh.isEmpty() || cleanedEn.isEmpty()) return@withContext
+        val fingerprint = ChineseCorpusProcessor.buildFingerprint(cleanedZh)
+        if (fingerprint.isEmpty()) return@withContext
+
+        val existing = corpusDao.findByFingerprint(fingerprint)
+        if (existing != null) {
+            if (existing.englishText.isNullOrBlank()) {
+                val updatedTags = existing.tags
+                    .split(',')
+                    .map(String::trim)
+                    .filter(String::isNotEmpty)
+                    .plus("ear_briefing")
+                    .distinct()
+                    .joinToString(",")
+                corpusDao.update(
+                    existing.copy(
+                        englishText = cleanedEn,
+                        tags = updatedTags,
+                        occurrenceCount = existing.occurrenceCount + 1,
+                        lastSeenAt = maxOf(existing.lastSeenAt, timestamp),
+                        status = if (existing.status == CorpusStatus.PENDING.code) {
+                            CorpusStatus.APPROVED.code
+                        } else {
+                            existing.status
+                        }
+                    )
+                )
+            } else {
+                corpusDao.recordOccurrence(existing.id, maxOf(existing.lastSeenAt, timestamp))
+            }
+            return@withContext
+        }
+
+        val candidate = ChineseCorpusProcessor.analyzeSingleText(
+            text = cleanedZh,
+            packageName = sourcePackage,
+            options = configStore.config.value.toExtractionOptions().copy(
+                minCjkChars = 2,
+                minCjkRatio = 0.2
+            )
+        ) ?: return@withContext
+
+        val tags = (candidate.tags + "ear_briefing").distinct().joinToString(",")
+        corpusDao.insertIgnore(
+            CorpusEntryEntity(
+                fingerprint = candidate.fingerprint,
+                text = candidate.text,
+                titleZh = candidate.titleZh,
+                englishText = cleanedEn,
+                category = candidate.category.code,
+                difficulty = candidate.difficulty.code,
+                style = candidate.style.code,
+                status = CorpusStatus.APPROVED.code,
+                cjkCharCount = candidate.cjkCharCount,
+                estimatedDurationSec = candidate.estimatedDurationSec,
+                tags = tags,
+                qualityScore = candidate.qualityScore,
+                sourcePackage = sourcePackage,
+                sourceAppName = sourceAppName,
+                occurrenceCount = 1,
+                createdAt = timestamp,
+                lastSeenAt = timestamp
+            )
+        )
+    }
+
     private suspend fun upsertCandidates(
         candidates: List<CorpusCandidate>,
         sourcePackage: String?,
