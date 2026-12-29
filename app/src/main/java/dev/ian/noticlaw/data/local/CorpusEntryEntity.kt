@@ -47,6 +47,7 @@ data class CorpusEntryEntity(
     val occurrenceCount: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
     val lastSeenAt: Long = System.currentTimeMillis(),
+    // Keep the v11 learning metadata intact when updating rows from ear builds.
     val learnedDate: String? = null,
     val keyPhrasesJson: String? = null,
     val learningSource: String? = null
