@@ -75,6 +75,9 @@ data class CorpusEntryEntity(
         sourceAppName = sourceAppName,
         occurrenceCount = occurrenceCount,
         createdAt = createdAt,
-        lastSeenAt = lastSeenAt
+        lastSeenAt = lastSeenAt,
+        learnedDate = learnedDate?.trim()?.takeIf(String::isNotEmpty),
+        keyPhrases = VocalLabExportFormatter.decodeChunksJson(keyPhrasesJson),
+        learningSource = learningSource?.trim()?.takeIf(String::isNotEmpty)
     )
 }

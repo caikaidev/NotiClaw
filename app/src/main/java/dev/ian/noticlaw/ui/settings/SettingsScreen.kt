@@ -91,6 +91,7 @@ import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.R
 import dev.ian.noticlaw.ai.local.LocalModelInfo
 import dev.ian.noticlaw.ai.local.ModelBackendPreference
+import dev.ian.noticlaw.ai.local.ModelDisplayNameParser
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.privacy.PrivacyStatus
 import dev.ian.noticlaw.ui.components.AppIcon
@@ -149,8 +150,14 @@ fun SettingsScreen(
     val forwardConfig by viewModel.forwardConfig.collectAsStateWithLifecycle()
     val forwardTestState by viewModel.forwardTestState.collectAsStateWithLifecycle()
     val earBriefingConfig by viewModel.earBriefingConfig.collectAsStateWithLifecycle()
+    val earLearningBudget by viewModel.earLearningBudget.collectAsStateWithLifecycle()
+    val todayLearnedCount by viewModel.todayLearnedCount.collectAsStateWithLifecycle()
+    val cloudflareRelayConfig by viewModel.cloudflareRelayConfig.collectAsStateWithLifecycle()
+    val cloudflareTestState by viewModel.cloudflareTestState.collectAsStateWithLifecycle()
+    val eveningReviewExportState by viewModel.eveningReviewExportState.collectAsStateWithLifecycle()
     val headphoneState by viewModel.headphoneState.collectAsStateWithLifecycle()
     val earTtsStatus by viewModel.earTtsStatus.collectAsStateWithLifecycle()
+    val earTtsPackStates by viewModel.earTtsPackStates.collectAsStateWithLifecycle()
     val earTtsTestState by viewModel.earTtsTestState.collectAsStateWithLifecycle()
     val plugins by viewModel.plugins.collectAsStateWithLifecycle()
     val enabledPluginCount = remember(plugins) { plugins.count { it.enabled } }
@@ -219,8 +226,11 @@ fun SettingsScreen(
                         ),
                         modelSummary = when {
                             remoteActive -> stringResource(R.string.status_model_cloud)
-                            else -> activeModel?.file?.name
-                                ?: stringResource(R.string.settings_model_none)
+                            activeModel != null -> ModelDisplayNameParser.formatSummary(
+                                info = activeModel!!,
+                                fallbackLabel = stringResource(R.string.local_model_title)
+                            )
+                            else -> stringResource(R.string.settings_model_none)
                         },
                         forwardSummary = stringResource(
                             if (forwardConfig.enabled) R.string.status_enabled else R.string.status_disabled
@@ -268,16 +278,32 @@ fun SettingsScreen(
                     SettingsPage.EAR_BRIEFING -> SettingsPageColumn {
                         EarBriefingSettingsSection(
                             config = earBriefingConfig,
+                            learningBudget = earLearningBudget,
+                            todayLearnedCount = todayLearnedCount,
+                            cloudflareConfig = cloudflareRelayConfig,
+                            cloudflareTestState = cloudflareTestState,
+                            eveningReviewExportState = eveningReviewExportState,
                             headphoneState = headphoneState,
                             ttsStatus = earTtsStatus,
+                            ttsPackStates = earTtsPackStates,
                             ttsTestState = earTtsTestState,
                             remoteAiActive = remoteActive,
                             onToggleEnabled = viewModel::setEarBriefingEnabled,
                             onUpdateConfig = viewModel::updateEarBriefingConfig,
+                            onResetTemplateFamiliarity = viewModel::resetEarTemplateFamiliarity,
+                            onSaveCloudflareConfig = viewModel::saveCloudflareRelayConfig,
+                            onTestCloudflareRelay = viewModel::testCloudflareRelay,
+                            onExportEveningReview = viewModel::exportEveningReview,
+                            suggestedEveningReviewFileName = viewModel::suggestedEveningReviewFileName,
                             onTrustBluetoothDevice = viewModel::addTrustedBluetoothDevice,
                             onRemoveTrustedBluetoothDevice = viewModel::removeTrustedBluetoothDevice,
                             onRefreshDevicesAndTts = viewModel::refreshEarBriefingStatus,
-                            onTestTts = viewModel::testEarBriefingTts
+                            onTestTts = viewModel::testEarBriefingTts,
+                            onDownloadTtsPack = viewModel::downloadTtsVoicePack,
+                            onPauseTtsPack = viewModel::pauseTtsVoicePackDownload,
+                            onCancelTtsPack = viewModel::cancelTtsVoicePackDownload,
+                            onImportTtsPack = viewModel::importTtsVoicePack,
+                            onDeleteTtsPack = viewModel::deleteTtsVoicePack
                         )
                     }
                     SettingsPage.PLUGINS -> SettingsPageColumn {
@@ -741,7 +767,8 @@ private fun ModelPage(
                     viewModel.resetModelTest()
                     importMessage = resources.getString(R.string.model_imported_success)
                     Timber.i(
-                        "event=model_imported file=%s sizeBytes=%d sha256=%s",
+                        "event=model_imported displayName=%s file=%s sizeBytes=%d sha256=%s",
+                        it.displayName ?: "unknown",
                         it.file.name,
                         it.sizeBytes,
                         it.sha256
@@ -759,16 +786,26 @@ private fun ModelPage(
         SectionCard(title = stringResource(R.string.local_model_title)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = activeModel?.file?.name ?: stringResource(R.string.settings_model_none),
+                    text = activeModel?.let { model ->
+                        model.displayName ?: stringResource(R.string.local_model_title)
+                    } ?: stringResource(R.string.settings_model_none),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 HintText(
-                    activeModel?.let { formatBytes(it.sizeBytes) }
+                    activeModel?.let { ModelDisplayNameParser.formatSize(it.sizeBytes) }
                         ?: stringResource(R.string.no_model_imported)
                 )
+                activeModel?.originalFileName
+                    ?.takeIf { it.isNotBlank() && it != activeModel.displayName }
+                    ?.let { originalName ->
+                        HintText(
+                            text = originalName,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
                 activeModel?.let {
                     HintText(
                         text = "SHA-256 ${it.sha256.take(16)}…",
@@ -1121,11 +1158,6 @@ private fun StatusRow(
             }
         )
     }
-}
-
-private fun formatBytes(bytes: Long): String {
-    val mib = bytes / (1024.0 * 1024.0)
-    return if (mib >= 1024) "%.2f GB".format(mib / 1024) else "%.1f MB".format(mib)
 }
 
 private fun formatDuration(durationMillis: Long): String =

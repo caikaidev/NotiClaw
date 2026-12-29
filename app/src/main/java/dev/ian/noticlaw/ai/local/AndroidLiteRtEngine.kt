@@ -10,19 +10,26 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.InputData
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.ResponseCallback
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.SessionConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ModelExecutionBackend {
@@ -53,6 +60,7 @@ class AndroidLiteRtEngine(
         context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val _backendStatus = MutableStateFlow(ModelBackendStatus())
     private val reinitRequested = AtomicBoolean(false)
+    private val abandonedNativeTurns = ConcurrentLinkedQueue<AbandonedNativeTurn>()
     private var engine: Engine? = null
     private var initializedModelPath: String? = null
     private var initializedBackend: ModelExecutionBackend? = null
@@ -90,6 +98,10 @@ class AndroidLiteRtEngine(
     override suspend fun warmUp(): Boolean = withContext(Dispatchers.Default) {
         generationMutex.withLock {
             val model = modelManager.activeModel() ?: return@withLock false
+            if (!reclaimAbandonedNativeTurns(NATIVE_RECLAIM_WAIT_MILLIS)) {
+                Timber.w("event=model_warm_up_skipped reason=native_turn_still_running")
+                return@withLock false
+            }
             if (isLoaded && initializedModelPath == model.file.absolutePath) {
                 return@withLock true
             }
@@ -174,7 +186,7 @@ class AndroidLiteRtEngine(
                 automaticToolCalling = false,
                 extraContext = DISABLE_THINKING_CONTEXT,
                 maxOutputToken = maxOutputTokens,
-                thinkingConfig = ANALYSIS_THINKING_CONFIG,
+                thinkingConfig = null,
                 enableResponseFormat = false
             ),
             responseFormat = null,
@@ -191,6 +203,9 @@ class AndroidLiteRtEngine(
         generationMutex.withLock {
             val model = modelManager.activeModel()
                 ?: error("No compatible local model has been imported.")
+            check(reclaimAbandonedNativeTurns(NATIVE_RECLAIM_WAIT_MILLIS)) {
+                "A previous native inference is still running; skipping this request."
+            }
             var gpuFailure: Exception? = null
             val candidates = backendCandidates(model)
 
@@ -228,6 +243,21 @@ class AndroidLiteRtEngine(
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (failure: Exception) {
+                    if (ConstrainedDecodingPolicy.isTemplatePrefixMismatchFailure(failure)) {
+                        // Template prefix errors are model/template issues, never GPU backend errors.
+                        // Keep the loaded engine warm instead of tearing down and reloading 2.57GB on CPU.
+                        _backendStatus.value = ModelBackendStatus(
+                            phase = ModelBackendPhase.READY,
+                            activeBackend = backend,
+                            fallbackReason = gpuFailure?.diagnosticMessage()
+                        )
+                        Timber.w(
+                            failure,
+                            "event=model_template_prefix_error_kept_engine backend=%s",
+                            backend
+                        )
+                        throw failure
+                    }
                     closeInitializedEngine()
                     if (backend == ModelExecutionBackend.GPU && candidates.last() != backend) {
                         gpuFailure = failure
@@ -262,7 +292,14 @@ class AndroidLiteRtEngine(
         includeDiagnostics: Boolean
     ): HealthCheckGenerationResult {
         if (responseFormat == null) {
-            val turn = executeUnconstrainedTurn(acquired.engine, conversationConfig, prompt, includeDiagnostics)
+            val turn = executeUnconstrainedWithTemplateFallback(
+                localEngine = acquired.engine,
+                model = model,
+                backend = backend,
+                config = conversationConfig,
+                prompt = prompt,
+                includeDiagnostics = includeDiagnostics
+            )
             return HealthCheckGenerationResult(
                 output = turn.output,
                 diagnostics = if (includeDiagnostics) turn.toDiagnostics("freeform", null) else null
@@ -299,8 +336,10 @@ class AndroidLiteRtEngine(
                 )
                 closeInitializedEngine()
                 val freshEngine = initializedEngine(model, backend).engine
-                val fallbackTurn = executeUnconstrainedTurn(
+                val fallbackTurn = executeUnconstrainedWithTemplateFallback(
                     localEngine = freshEngine,
+                    model = model,
+                    backend = backend,
                     config = unconstrainedFallbackConfig,
                     prompt = prompt,
                     includeDiagnostics = includeDiagnostics
@@ -331,6 +370,36 @@ class AndroidLiteRtEngine(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
+            if (ConstrainedDecodingPolicy.isTemplatePrefixMismatchFailure(failure)) {
+                val fallbackConfig = unconstrainedFallbackConfig ?: conversationConfig
+                Timber.w(
+                    failure,
+                    "event=model_template_prefix_mismatch_fallback model=%s backend=%s stage=constrained_to_fallback",
+                    model.file.name,
+                    backend
+                )
+                val fallbackTurn = executeUnconstrainedWithTemplateFallback(
+                    localEngine = acquired.engine,
+                    model = model,
+                    backend = backend,
+                    config = fallbackConfig,
+                    prompt = prompt,
+                    includeDiagnostics = includeDiagnostics
+                )
+                val note = if (includeDiagnostics) {
+                    "template_mismatch(${ConstrainedDecodingPolicy.compactPreview(failure.diagnosticMessage(), 100)})"
+                } else {
+                    null
+                }
+                return HealthCheckGenerationResult(
+                    output = fallbackTurn.output,
+                    diagnostics = if (includeDiagnostics) {
+                        fallbackTurn.toDiagnostics("template_mismatch->fallback", note)
+                    } else {
+                        null
+                    }
+                )
+            }
             if (
                 unconstrainedFallbackConfig == null ||
                 !ConstrainedDecodingPolicy.isConstrainedDecodingFailure(failure)
@@ -346,8 +415,10 @@ class AndroidLiteRtEngine(
             )
             closeInitializedEngine()
             val freshEngine = initializedEngine(model, backend).engine
-            val fallbackTurn = executeUnconstrainedTurn(
+            val fallbackTurn = executeUnconstrainedWithTemplateFallback(
                 localEngine = freshEngine,
+                model = model,
+                backend = backend,
                 config = unconstrainedFallbackConfig,
                 prompt = prompt,
                 includeDiagnostics = includeDiagnostics
@@ -376,8 +447,10 @@ class AndroidLiteRtEngine(
         config: ConversationConfig,
         includeDiagnostics: Boolean
     ): HealthCheckGenerationResult {
-        val turn = executeUnconstrainedTurn(
+        val turn = executeUnconstrainedWithTemplateFallback(
             localEngine = acquired.engine,
+            model = model,
+            backend = backend,
             config = config,
             prompt = prompt,
             includeDiagnostics = includeDiagnostics
@@ -395,8 +468,10 @@ class AndroidLiteRtEngine(
             )
             closeInitializedEngine()
             val freshEngine = initializedEngine(model, backend).engine
-            val retriedTurn = executeUnconstrainedTurn(
+            val retriedTurn = executeUnconstrainedWithTemplateFallback(
                 localEngine = freshEngine,
+                model = model,
+                backend = backend,
                 config = config,
                 prompt = prompt,
                 includeDiagnostics = includeDiagnostics
@@ -416,6 +491,7 @@ class AndroidLiteRtEngine(
             )
         }
         val mode = when {
+            isSessionFallbackRequired(model) -> "session_fallback"
             isFreshEngineRequired(model) -> "unconstrained_fresh"
             acquired.reused -> "unconstrained_cached_reused"
             else -> "unconstrained_cached"
@@ -426,6 +502,89 @@ class AndroidLiteRtEngine(
         )
     }
 
+    /**
+     * Runs an unconstrained turn and transparently recovers from LiteRT-LM's
+     * `rendered string does not start with previous` Jinja template prefix error
+     * on the SAME warm engine:
+     * 1. Retries with clean ConversationConfig (no `extraContext` / `thinkingConfig`).
+     * 2. Falls back to raw `Engine.createSession(...)` (bypasses Conversation template
+     *    history prefix checks completely) and remembers this model needs Session mode.
+     */
+    private suspend fun executeUnconstrainedWithTemplateFallback(
+        localEngine: Engine,
+        model: LocalModelInfo,
+        backend: ModelExecutionBackend,
+        config: ConversationConfig,
+        prompt: String,
+        includeDiagnostics: Boolean
+    ): ConversationTurnResult {
+        if (isSessionFallbackRequired(model)) {
+            return executeSessionTurn(
+                localEngine = localEngine,
+                samplerConfig = config.samplerConfig,
+                prompt = prompt,
+                maxOutputTokens = config.maxOutputToken
+            )
+        }
+        return try {
+            executeUnconstrainedTurn(
+                localEngine = localEngine,
+                config = config,
+                prompt = prompt,
+                sendExtraContext = emptyMap(),
+                includeDiagnostics = includeDiagnostics
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            if (!ConstrainedDecodingPolicy.isTemplatePrefixMismatchFailure(failure)) {
+                throw failure
+            }
+            Timber.w(
+                failure,
+                "event=model_template_prefix_mismatch_fallback model=%s backend=%s stage=retry_clean_conversation",
+                model.file.name,
+                backend
+            )
+            val cleanConfig = ConversationConfig(
+                samplerConfig = config.samplerConfig,
+                automaticToolCalling = false,
+                extraContext = emptyMap(),
+                maxOutputToken = config.maxOutputToken,
+                thinkingConfig = null,
+                enableResponseFormat = false
+            )
+            try {
+                executeUnconstrainedTurn(
+                    localEngine = localEngine,
+                    config = cleanConfig,
+                    prompt = prompt,
+                    sendExtraContext = emptyMap(),
+                    includeDiagnostics = includeDiagnostics
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (retryFailure: Exception) {
+                if (!ConstrainedDecodingPolicy.isTemplatePrefixMismatchFailure(retryFailure)) {
+                    throw retryFailure
+                }
+                markSessionFallbackRequired(model)
+                Timber.w(
+                    retryFailure,
+                    "event=model_template_prefix_mismatch_fallback model=%s backend=%s stage=session_fallback",
+                    model.file.name,
+                    backend
+                )
+                executeSessionTurn(
+                    localEngine = localEngine,
+                    samplerConfig = config.samplerConfig,
+                    prompt = prompt,
+                    maxOutputTokens = config.maxOutputToken
+                )
+            }
+        }
+    }
+
     private fun executeConstrainedTurn(
         localEngine: Engine,
         config: ConversationConfig,
@@ -433,60 +592,197 @@ class AndroidLiteRtEngine(
         responseFormat: ResponseFormat,
         includeDiagnostics: Boolean
     ): ConversationTurnResult = localEngine.createConversation(config).use { conversation ->
-        val templateTail = if (includeDiagnostics) renderTemplateTail(conversation, prompt) else null
-        val tokensBefore = runCatching { conversation.getTokenCount() }.getOrNull()
-        val message = conversation.sendMessage(
-            prompt,
-            extraContext = DISABLE_THINKING_CONTEXT,
-            responseFormat = responseFormat
-        )
-        val tokensAfter = runCatching { conversation.getTokenCount() }.getOrNull()
-        ConversationTurnResult(
-            output = message.toString(),
-            channels = message.channels,
-            chunkCount = 1,
-            tokensBefore = tokensBefore,
-            tokensAfter = tokensAfter,
-            templateTail = templateTail
-        )
+        try {
+            val templateTail = if (includeDiagnostics) renderTemplateTail(conversation, prompt) else null
+            val tokensBefore = runCatching { conversation.getTokenCount() }.getOrNull()
+            val message = conversation.sendMessage(
+                prompt,
+                extraContext = DISABLE_THINKING_CONTEXT,
+                responseFormat = responseFormat
+            )
+            val tokensAfter = runCatching { conversation.getTokenCount() }.getOrNull()
+            ConversationTurnResult(
+                output = message.toString(),
+                channels = message.channels,
+                chunkCount = 1,
+                tokensBefore = tokensBefore,
+                tokensAfter = tokensAfter,
+                templateTail = templateTail
+            )
+        } catch (cancellation: CancellationException) {
+            runCatching { conversation.cancelProcess() }
+            throw cancellation
+        }
     }
 
     private suspend fun executeUnconstrainedTurn(
         localEngine: Engine,
         config: ConversationConfig,
         prompt: String,
+        sendExtraContext: Map<String, Any> = emptyMap(),
         includeDiagnostics: Boolean
-    ): ConversationTurnResult = localEngine.createConversation(config).use { conversation ->
-        val templateTail = if (includeDiagnostics) renderTemplateTail(conversation, prompt) else null
-        val tokensBefore = runCatching { conversation.getTokenCount() }.getOrNull()
-        val contentBuilder = StringBuilder()
-        val channelBuilders = LinkedHashMap<String, StringBuilder>()
-        var chunkCount = 0
-        conversation.sendMessageAsync(
-            prompt,
-            extraContext = DISABLE_THINKING_CONTEXT
-        ).collect { chunk ->
-            chunkCount++
-            val text = chunk.toString()
-            if (text.isNotEmpty()) {
-                contentBuilder.append(text)
-            }
-            chunk.channels.forEach { (key, value) ->
-                if (value.isNotEmpty()) {
-                    channelBuilders.getOrPut(key) { StringBuilder() }.append(value)
+    ): ConversationTurnResult {
+        val conversation = localEngine.createConversation(config)
+        var closeNow = true
+        try {
+            val templateTail = if (includeDiagnostics) renderTemplateTail(conversation, prompt) else null
+            val tokensBefore = runCatching { conversation.getTokenCount() }.getOrNull()
+            val lock = Any()
+            val contentBuilder = StringBuilder()
+            val channelBuilders = LinkedHashMap<String, StringBuilder>()
+            var chunkCount = 0
+            NativeStreamAwaiter.await(
+                start = { onFinished ->
+                    // Callbacks run on a native-attached thread; an exception escaping them aborts the process.
+                    val callback = object : MessageCallback {
+                        override fun onMessage(message: Message) {
+                            runCatching {
+                                val text = message.toString()
+                                val channels = message.channels
+                                synchronized(lock) {
+                                    chunkCount++
+                                    if (text.isNotEmpty()) contentBuilder.append(text)
+                                    channels.forEach { (key, value) ->
+                                        if (value.isNotEmpty()) {
+                                            channelBuilders.getOrPut(key) { StringBuilder() }.append(value)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        override fun onDone() = onFinished(null)
+
+                        override fun onError(throwable: Throwable) = onFinished(throwable)
+                    }
+                    if (sendExtraContext.isEmpty()) {
+                        conversation.sendMessageAsync(prompt, callback)
+                    } else {
+                        conversation.sendMessageAsync(prompt, callback, extraContext = sendExtraContext)
+                    }
+                },
+                cancelNative = { conversation.cancelProcess() },
+                onNativeStillRunning = { stillRunning ->
+                    closeNow = false
+                    abandonNativeTurn(stillRunning, conversation, "conversation")
                 }
+            )
+            val tokensAfter = runCatching { conversation.getTokenCount() }.getOrNull()
+            return synchronized(lock) {
+                ConversationTurnResult(
+                    output = contentBuilder.toString(),
+                    channels = channelBuilders.mapValues { it.value.toString() },
+                    chunkCount = chunkCount,
+                    tokensBefore = tokensBefore,
+                    tokensAfter = tokensAfter,
+                    templateTail = templateTail
+                )
             }
+        } finally {
+            if (closeNow) runCatching { conversation.close() }
         }
-        val tokensAfter = runCatching { conversation.getTokenCount() }.getOrNull()
-        ConversationTurnResult(
-            output = contentBuilder.toString(),
-            channels = channelBuilders.mapValues { it.value.toString() },
-            chunkCount = chunkCount,
-            tokensBefore = tokensBefore,
-            tokensAfter = tokensAfter,
-            templateTail = templateTail
+    }
+
+    private suspend fun executeSessionTurn(
+        localEngine: Engine,
+        samplerConfig: SamplerConfig?,
+        prompt: String,
+        maxOutputTokens: Int?
+    ): ConversationTurnResult {
+        val session = localEngine.createSession(SessionConfig(samplerConfig = samplerConfig))
+        var closeNow = true
+        try {
+            val maxChars = ((maxOutputTokens ?: 256) * 8).coerceIn(256, 4096)
+            val lock = Any()
+            val outputBuilder = StringBuilder()
+            var chunkCount = 0
+            val capped = AtomicBoolean(false)
+            NativeStreamAwaiter.await(
+                start = { onFinished ->
+                    session.generateContentStream(
+                        listOf(InputData.Text(prompt)),
+                        object : ResponseCallback {
+                            override fun onNext(response: String) {
+                                if (capped.get()) return
+                                val reachedCap = synchronized(lock) {
+                                    chunkCount++
+                                    outputBuilder.append(response)
+                                    outputBuilder.length >= maxChars
+                                }
+                                if (reachedCap && capped.compareAndSet(false, true)) {
+                                    runCatching { session.cancelProcess() }
+                                }
+                            }
+
+                            override fun onDone() = onFinished(null)
+
+                            override fun onError(throwable: Throwable) =
+                                onFinished(if (capped.get()) null else throwable)
+                        }
+                    )
+                },
+                cancelNative = { session.cancelProcess() },
+                onNativeStillRunning = { stillRunning ->
+                    closeNow = false
+                    abandonNativeTurn(stillRunning, session, "session")
+                }
+            )
+            return synchronized(lock) {
+                ConversationTurnResult(
+                    output = outputBuilder.toString(),
+                    channels = emptyMap(),
+                    chunkCount = chunkCount,
+                    tokensBefore = null,
+                    tokensAfter = null,
+                    templateTail = null
+                )
+            }
+        } finally {
+            if (closeNow) runCatching { session.close() }
+        }
+    }
+
+    /**
+     * Keeps a native handle whose generation ignored cancellation alive until the native
+     * worker reports completion, then frees it from [reclaimAbandonedNativeTurns]. Freeing
+     * it earlier is a use-after-free in native code.
+     */
+    private fun abandonNativeTurn(stillRunning: Job, handle: AutoCloseable, kind: String) {
+        abandonedNativeTurns.add(AbandonedNativeTurn(stillRunning, handle))
+        reinitRequested.set(true)
+        Timber.e(
+            "event=model_native_turn_still_running kind=%s action=defer_close pending=%d",
+            kind,
+            abandonedNativeTurns.size
         )
     }
+
+    /**
+     * Frees handles of abandoned native turns that have finished. Returns false when any
+     * native generation is still running, in which case the engine must not be reused or closed.
+     */
+    private suspend fun reclaimAbandonedNativeTurns(waitMillis: Long): Boolean {
+        if (abandonedNativeTurns.isEmpty()) return true
+        var allClear = true
+        val iterator = abandonedNativeTurns.iterator()
+        while (iterator.hasNext()) {
+            val turn = iterator.next()
+            val done = withTimeoutOrNull(waitMillis) {
+                turn.finished.join()
+                true
+            } ?: false
+            if (done) {
+                runCatching { turn.handle.close() }
+                iterator.remove()
+                Timber.i("event=model_native_turn_reclaimed")
+            } else {
+                allClear = false
+            }
+        }
+        return allClear
+    }
+
+    private class AbandonedNativeTurn(val finished: Job, val handle: AutoCloseable)
 
     @OptIn(ExperimentalApi::class)
     private fun renderTemplateTail(conversation: Conversation, prompt: String): String? =
@@ -552,6 +848,7 @@ class AndroidLiteRtEngine(
                 if (clearCompatibilityFlags) {
                     remove(KEY_CONSTRAINED_DISABLED_MODEL)
                     remove(KEY_FRESH_ENGINE_REQUIRED_MODEL)
+                    remove(KEY_SESSION_FALLBACK_MODEL)
                 }
             }
             closeInitializedEngine()
@@ -573,6 +870,9 @@ class AndroidLiteRtEngine(
         }?.let { return AcquiredEngine(engine = it, reused = true) }
         if (resetRequired && engine != null) {
             Timber.i("event=model_engine_reset reason=reinit_required")
+        }
+        check(engine == null || reclaimAbandonedNativeTurns(NATIVE_RECLAIM_WAIT_MILLIS)) {
+            "Cannot rebuild the engine while a native inference is still running."
         }
         engine?.close()
         Timber.i(
@@ -597,6 +897,11 @@ class AndroidLiteRtEngine(
 
     private suspend fun closeInitializedEngine() {
         initializationMutex.withLock {
+            if (engine != null && !reclaimAbandonedNativeTurns(NATIVE_RECLAIM_WAIT_MILLIS)) {
+                Timber.e("event=model_engine_close_deferred reason=native_turn_still_running")
+                reinitRequested.set(true)
+                return
+            }
             engine?.close()
             engine = null
             initializedModelPath = null
@@ -648,6 +953,15 @@ class AndroidLiteRtEngine(
         }
     }
 
+    private fun isSessionFallbackRequired(model: LocalModelInfo): Boolean =
+        preferences.getString(KEY_SESSION_FALLBACK_MODEL, null) == model.file.name
+
+    private fun markSessionFallbackRequired(model: LocalModelInfo) {
+        preferences.edit {
+            putString(KEY_SESSION_FALLBACK_MODEL, model.file.name)
+        }
+    }
+
     private data class AcquiredEngine(
         val engine: Engine,
         val reused: Boolean
@@ -676,6 +990,8 @@ class AndroidLiteRtEngine(
         const val KEY_PREFERENCE = "backend_preference"
         const val KEY_CONSTRAINED_DISABLED_MODEL = "constrained_disabled_model"
         const val KEY_FRESH_ENGINE_REQUIRED_MODEL = "fresh_engine_required_model"
+        const val KEY_SESSION_FALLBACK_MODEL = "session_fallback_model"
+        const val NATIVE_RECLAIM_WAIT_MILLIS = 5_000L
         val DISABLE_THINKING_CONTEXT: Map<String, Any> = mapOf("enable_thinking" to false)
         val ANALYSIS_SAMPLER_CONFIG = SamplerConfig(
             topK = 1,

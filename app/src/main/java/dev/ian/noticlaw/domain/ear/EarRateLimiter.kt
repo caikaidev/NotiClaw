@@ -2,6 +2,7 @@ package dev.ian.noticlaw.domain.ear
 
 import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.corpus.ChineseCorpusProcessor
+import java.util.Locale
 
 enum class EarEnqueueDropReason {
     DUPLICATE,
@@ -26,7 +27,8 @@ data class EarQueuedItem(
  * Pure in-memory rate limiter, cross-source deduplicator, same-conversation burst
  * coalescer, and bounded TTL playback queue for ear briefings.
  *
- * - Dedup window: 30s (prevents SMS broadcast + SMS notification double-speak).
+ * - Dedup window: 30s (prevents SMS broadcast + SMS notification double-speak,
+ *   including sender mismatches, truncated previews, and duplicate charge alerts).
  * - Burst merge: >= 3 messages in the same conversation within 10s -> one summary + 30s cooldown.
  * - Global cap: default 6 items per 60s.
  * - Queue capacity: 4 items max (evicts oldest non-HIGH on overflow).
@@ -42,8 +44,20 @@ class EarPlaybackQueue(
     private val conversationCooldownMillis: Long = DEFAULT_CONVERSATION_COOLDOWN_MILLIS,
     private val globalWindowMillis: Long = DEFAULT_GLOBAL_WINDOW_MILLIS
 ) {
+    private data class DedupEntry(
+        val notificationKey: String,
+        val packageName: String,
+        val isSmsPackage: Boolean,
+        val senderLower: String,
+        val contentFingerprint: String,
+        val normalizedBody: String,
+        val chargeKey: String?,
+        val postedAt: Long,
+        val seenAt: Long
+    )
+
     private val queue = ArrayDeque<EarQueuedItem>()
-    private val recentDedupKeys = LinkedHashMap<String, Long>()
+    private val recentDedupEntries = ArrayDeque<DedupEntry>()
     private val conversationTimestamps = HashMap<String, ArrayDeque<Long>>()
     private val conversationCooldownUntil = HashMap<String, Long>()
     private val globalAcceptTimestamps = ArrayDeque<Long>()
@@ -60,12 +74,14 @@ class EarPlaybackQueue(
             return EarEnqueueResult.Dropped(EarEnqueueDropReason.EXPIRED_TTL)
         }
 
-        val dedupKey = buildDedupKey(candidate)
-        val lastSeen = recentDedupKeys[dedupKey]
-        if (lastSeen != null && now - lastSeen <= dedupWindowMillis) {
+        val entry = buildDedupEntry(candidate, now)
+        if (isDuplicateLocked(entry, now)) {
             return EarEnqueueResult.Dropped(EarEnqueueDropReason.DUPLICATE)
         }
-        recentDedupKeys[dedupKey] = now
+        recentDedupEntries.addLast(entry)
+        while (recentDedupEntries.size > MAX_DEDUP_ENTRIES) {
+            recentDedupEntries.removeFirst()
+        }
 
         val cooldownUntil = conversationCooldownUntil[candidate.conversationKey]
         if (cooldownUntil != null && now < cooldownUntil && candidate.chargeAlert == null) {
@@ -146,11 +162,8 @@ class EarPlaybackQueue(
         while (queue.isNotEmpty() && now - queue.first().enqueuedAtMillis > ttlMillis) {
             queue.removeFirst()
         }
-        val dedupIter = recentDedupKeys.entries.iterator()
-        while (dedupIter.hasNext()) {
-            if (now - dedupIter.next().value > dedupWindowMillis) {
-                dedupIter.remove()
-            }
+        while (recentDedupEntries.isNotEmpty() && now - recentDedupEntries.first().seenAt > dedupWindowMillis) {
+            recentDedupEntries.removeFirst()
         }
         while (globalAcceptTimestamps.isNotEmpty() && now - globalAcceptTimestamps.first() > globalWindowMillis) {
             globalAcceptTimestamps.removeFirst()
@@ -163,13 +176,89 @@ class EarPlaybackQueue(
         }
     }
 
-    private fun buildDedupKey(candidate: EarBriefingCandidate): String {
-        val contentFingerprint = ChineseCorpusProcessor.buildFingerprint(candidate.sanitizedText).take(48)
-        return if (contentFingerprint.isNotEmpty()) {
-            "${candidate.sender.orEmpty().lowercase()}|$contentFingerprint"
-        } else {
-            candidate.notificationKey
+    private fun isDuplicateLocked(incoming: DedupEntry, now: Long): Boolean {
+        for (existing in recentDedupEntries) {
+            val age = now - existing.seenAt
+            if (age < 0L || age > dedupWindowMillis) continue
+
+            // Exact replay of the same notification instance (including hidden/redacted content).
+            if (
+                existing.notificationKey == incoming.notificationKey &&
+                incoming.postedAt > 0L &&
+                existing.postedAt == incoming.postedAt
+            ) {
+                return true
+            }
+
+            // Duplicate deterministic charge alert across SMS broadcast and bank/SMS notification.
+            if (
+                incoming.chargeKey != null &&
+                existing.chargeKey == incoming.chargeKey
+            ) {
+                return true
+            }
+
+            // Empty-text (hidden) notifications with distinct timestamps stay fail-open.
+            if (incoming.contentFingerprint.isEmpty() || existing.contentFingerprint.isEmpty()) {
+                continue
+            }
+
+            val crossChannelSms = incoming.isSmsPackage && existing.isSmsPackage
+            if (existing.contentFingerprint == incoming.contentFingerprint) {
+                if (
+                    existing.packageName == incoming.packageName ||
+                    existing.senderLower == incoming.senderLower ||
+                    crossChannelSms ||
+                    incoming.contentFingerprint.length >= CROSS_SOURCE_EXACT_MIN_CHARS
+                ) {
+                    return true
+                }
+            }
+
+            // Truncated notification preview vs full SMS broadcast / bigText.
+            if (
+                existing.notificationKey != incoming.notificationKey &&
+                (crossChannelSms || existing.packageName == incoming.packageName) &&
+                isTruncatedCopy(incoming.normalizedBody, existing.normalizedBody, allowContainment = crossChannelSms)
+            ) {
+                return true
+            }
         }
+        return false
+    }
+
+    private fun buildDedupEntry(candidate: EarBriefingCandidate, now: Long): DedupEntry {
+        val contentFingerprint = ChineseCorpusProcessor.buildFingerprint(candidate.sanitizedText).take(48)
+        val normalizedBody = candidate.sanitizedText
+            .replace(IGNORED_BODY_CHARS, "")
+            .lowercase(Locale.ROOT)
+            .take(200)
+        val chargeKey = candidate.chargeAlert?.let { alert ->
+            "${alert.kind.name}|${alert.amount.orEmpty().trim()}|${alert.merchant.orEmpty().trim().lowercase(Locale.ROOT)}"
+        }
+        return DedupEntry(
+            notificationKey = candidate.notificationKey,
+            packageName = candidate.packageName,
+            isSmsPackage = isKnownSmsPackage(candidate.packageName),
+            senderLower = candidate.sender.orEmpty().trim().lowercase(Locale.ROOT),
+            contentFingerprint = contentFingerprint,
+            normalizedBody = normalizedBody,
+            chargeKey = chargeKey,
+            postedAt = candidate.postedAt,
+            seenAt = now
+        )
+    }
+
+    private fun isKnownSmsPackage(packageName: String): Boolean =
+        packageName in SMS_PACKAGES || packageName.contains(".mms") || packageName.contains("messaging")
+
+    private fun isTruncatedCopy(a: String, b: String, allowContainment: Boolean): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a == b) return true
+        val (shorter, longer) = if (a.length <= b.length) a to b else b to a
+        if (shorter.length < MIN_TRUNCATED_CHARS) return false
+        if (longer.startsWith(shorter)) return true
+        return allowContainment && longer.contains(shorter)
     }
 
     companion object {
@@ -180,5 +269,20 @@ class EarPlaybackQueue(
         const val DEFAULT_BURST_THRESHOLD = 3
         const val DEFAULT_CONVERSATION_COOLDOWN_MILLIS = 30_000L
         const val DEFAULT_GLOBAL_WINDOW_MILLIS = 60_000L
+        private const val MAX_DEDUP_ENTRIES = 128
+        private const val MIN_TRUNCATED_CHARS = 10
+        private const val CROSS_SOURCE_EXACT_MIN_CHARS = 12
+        private val IGNORED_BODY_CHARS = Regex("""[\s\u2026.,!?;:，。！？；：、'"“”‘’()（）\[\]【】]|\.\.\.""")
+        private val SMS_PACKAGES = setOf(
+            "sms.broadcast",
+            "com.android.mms",
+            "com.android.mms.service",
+            "com.android.messaging",
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.vivo.message",
+            "com.oneplus.mms",
+            "com.coloros.mms"
+        )
     }
 }

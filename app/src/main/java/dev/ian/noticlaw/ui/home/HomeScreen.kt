@@ -92,6 +92,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ai.local.LocalModelInfo
+import dev.ian.noticlaw.ai.local.ModelDisplayNameParser
 import dev.ian.noticlaw.ai.remote.RoutingAnalyzer
 import dev.ian.noticlaw.data.local.AuditLogEntity
 import dev.ian.noticlaw.domain.analyzer.Priority
@@ -148,7 +150,7 @@ fun HomeScreen(
     val recentLogs by viewModel.recentLogs.collectAsStateWithLifecycle(initialValue = emptyList())
     val remoteAiConfig by viewModel.remoteAiConfig.collectAsStateWithLifecycle()
     val remoteActive = RoutingAnalyzer.isRemoteActive(remoteAiConfig)
-    var localModelName by remember { mutableStateOf<String?>(null) }
+    var activeLocalModel by remember { mutableStateOf<LocalModelInfo?>(null) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -171,7 +173,7 @@ fun HomeScreen(
             if (state == Lifecycle.State.RESUMED) {
                 refreshPermissions()
                 statusViewModel.refresh()
-                localModelName = viewModel.loadActiveLocalModelName()
+                activeLocalModel = viewModel.loadActiveLocalModel()
             }
         }
     }
@@ -189,7 +191,10 @@ fun HomeScreen(
 
     val modelSummary = when {
         remoteActive -> stringResource(R.string.status_model_cloud)
-        localModelName != null -> localModelName.orEmpty()
+        activeLocalModel != null -> ModelDisplayNameParser.formatSummary(
+            info = activeLocalModel!!,
+            fallbackLabel = stringResource(R.string.local_model_title)
+        )
         else -> stringResource(R.string.settings_model_none)
     }
 

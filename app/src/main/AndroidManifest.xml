@@ -98,6 +98,10 @@
         </receiver>
 
         <receiver
+            android:name=".service.RecoveryReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".forward.sms.SmsReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">

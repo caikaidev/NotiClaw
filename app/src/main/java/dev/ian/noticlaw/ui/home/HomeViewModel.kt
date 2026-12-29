@@ -3,6 +3,7 @@ package dev.ian.noticlaw.ui.home
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import dev.ian.noticlaw.NotiClawApp
+import dev.ian.noticlaw.ai.local.LocalModelInfo
 import dev.ian.noticlaw.ai.remote.RemoteAiConfig
 import dev.ian.noticlaw.data.local.AuditLogEntity
 import dev.ian.noticlaw.forward.ForwardConfig
@@ -30,8 +31,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         db.auditLogDao().observeAll().map { it.take(RECENT_LOGS_LIMIT) }
     val remoteAiConfig: StateFlow<RemoteAiConfig> = app.remoteAiConfigStore.config
 
-    suspend fun loadActiveLocalModelName(): String? = withContext(Dispatchers.IO) {
-        app.modelManager.activeModel()?.file?.name
+    suspend fun loadActiveLocalModel(): LocalModelInfo? = withContext(Dispatchers.IO) {
+        app.modelManager.activeModel()
     }
 
     private companion object {

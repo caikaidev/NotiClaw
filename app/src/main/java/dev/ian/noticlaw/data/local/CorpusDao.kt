@@ -34,6 +34,18 @@ interface CorpusDao {
     @Query("SELECT COUNT(*) FROM corpus_entries WHERE status = 'approved'")
     fun observeApprovedCount(): Flow<Int>
 
+    @Query("SELECT * FROM corpus_entries WHERE learnedDate = :date AND status != 'excluded' ORDER BY lastSeenAt DESC, id DESC")
+    fun observeByLearnedDate(date: String): Flow<List<CorpusEntryEntity>>
+
+    @Query("SELECT * FROM corpus_entries WHERE learnedDate = :date AND status != 'excluded' ORDER BY lastSeenAt ASC, id ASC")
+    suspend fun getByLearnedDate(date: String): List<CorpusEntryEntity>
+
+    @Query("SELECT * FROM corpus_entries WHERE learnedDate IS NOT NULL AND status != 'excluded' ORDER BY lastSeenAt DESC, id DESC LIMIT :limit")
+    suspend fun getRecentLearned(limit: Int = 100): List<CorpusEntryEntity>
+
+    @Query("SELECT COUNT(*) FROM corpus_entries WHERE learnedDate = :date AND status != 'excluded'")
+    fun observeLearnedCountForDate(date: String): Flow<Int>
+
     @Query("UPDATE corpus_entries SET occurrenceCount = occurrenceCount + 1, lastSeenAt = :seenAt WHERE id = :id")
     suspend fun recordOccurrence(id: Long, seenAt: Long)
 

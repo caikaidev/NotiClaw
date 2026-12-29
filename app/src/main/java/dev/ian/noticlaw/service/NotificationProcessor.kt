@@ -10,6 +10,7 @@ import dev.ian.noticlaw.domain.analyzer.ActionDirective
 import dev.ian.noticlaw.domain.analyzer.DeferredModelAnalyzer
 import dev.ian.noticlaw.domain.analyzer.DeferredModelRequest
 import dev.ian.noticlaw.domain.analyzer.NotificationDecision
+import dev.ian.noticlaw.domain.analyzer.Priority
 import dev.ian.noticlaw.domain.notification.NormalizedNotification
 import dev.ian.noticlaw.domain.plugin.PluginAuditFormat
 import dev.ian.noticlaw.domain.plugin.PluginOrchestrator
@@ -33,9 +34,31 @@ class NotificationProcessor(
     private val isForwardSinkEnabled: () -> Boolean = { true },
     private val chargeAlertNotifier: ChargeAlertNotifier? = null,
     private val deferredModelAnalyzer: DeferredModelAnalyzer? = null,
-    private val onDeferredDecision: ((NormalizedNotification, NotificationDecision) -> Unit)? = null
+    private val onDeferredDecision: ((NormalizedNotification, NotificationDecision) -> Unit)? = null,
+    private val deduplicator: NotificationDeduplicator? = null,
+    private val isSmsSource: (String) -> Boolean = { false },
+    private val awaitDeduplicatorReady: suspend () -> Unit = {},
+    private val onDeduplicated: ((NormalizedNotification, DeduplicationReason) -> Unit)? = null
 ) {
     suspend fun process(notification: NormalizedNotification) {
+        if (deduplicator != null) {
+            awaitDeduplicatorReady()
+            val duplicateReason = deduplicator.tryAcquire(
+                notification = notification,
+                isSmsSource = isSmsSource(notification.packageName)
+            )
+            if (duplicateReason != null) {
+                Timber.i(
+                    "event=notification_deduplicated reason=%s package=%s key=%s postedAt=%d",
+                    duplicateReason.code,
+                    notification.packageName,
+                    notification.key,
+                    notification.postedAt
+                )
+                onDeduplicated?.invoke(notification, duplicateReason)
+                return
+            }
+        }
         val processingStartedAt = System.currentTimeMillis()
         val processingStartedElapsed = SystemClock.elapsedRealtime()
         val content = notification.displayContent()
@@ -186,9 +209,12 @@ class NotificationProcessor(
 
         if (decision.modelDeferred) {
             val forwarded = forwardPlan != null
+            val initialPriority = decision.priority
             deferredModelAnalyzer?.submit(
                 DeferredModelRequest(auditId, enrichedNotification, rules)
-            ) { late -> applyDeferredDecision(auditId, enrichedNotification, late, forwarded) }
+            ) { late ->
+                applyDeferredDecision(auditId, enrichedNotification, late, forwarded, initialPriority)
+            }
         }
 
         Timber.i(
@@ -215,7 +241,8 @@ class NotificationProcessor(
         auditId: Long,
         notification: NormalizedNotification,
         decision: NotificationDecision,
-        alreadyForwarded: Boolean
+        alreadyForwarded: Boolean,
+        initialPriority: Priority = Priority.NORMAL
     ) {
         database.auditLogDao().updateDecision(
             id = auditId,
@@ -228,8 +255,10 @@ class NotificationProcessor(
             summary = decision.summary,
             modelDurationMillis = decision.modelDurationMillis
         )
-        runCatching { onDeferredDecision?.invoke(notification, decision) }
-            .onFailure { Timber.w(it, "event=deferred_decision_callback_failed key=%s", notification.key) }
+        if (initialPriority != Priority.HIGH && decision.priority == Priority.HIGH) {
+            runCatching { onDeferredDecision?.invoke(notification, decision) }
+                .onFailure { Timber.w(it, "event=deferred_decision_callback_failed key=%s", notification.key) }
+        }
         if (alreadyForwarded || !isForwardSinkEnabled()) return
         val coordinator = forwardCoordinator ?: return
         val plan = runCatching { coordinator.plan(notification, decision) }

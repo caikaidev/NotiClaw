@@ -137,4 +137,81 @@ class EarRateLimiterTest {
         assertNull(queue.pollNextValid())
         assertNotNull(queue.enqueue(candidate("fresh", "新的消息", conversationKey = "c5")))
     }
+
+    @Test
+    fun deduplicatesDualChannelSmsWithSenderMismatchAndTruncation() {
+        val queue = EarPlaybackQueue(clock = { now })
+        val broadcast = EarBriefingCandidate(
+            notificationKey = "sms.broadcast:1000:1",
+            packageName = "sms.broadcast",
+            appName = "SMS",
+            conversationKey = "sms.broadcast|10086",
+            sender = "10086",
+            sanitizedText = "您的快递已到达小区西门菜鸟驿站，请今晚八点前取件",
+            briefChineseSummary = "您的快递已到达小区西门菜鸟驿站",
+            chargeAlert = null,
+            priority = Priority.NORMAL,
+            postedAt = now
+        )
+        assertTrue(queue.enqueue(broadcast) is EarEnqueueResult.Enqueued)
+
+        now += 2_000L
+        val truncatedNoti = EarBriefingCandidate(
+            notificationKey = "0|com.android.mms|5|null|1000",
+            packageName = "com.android.mms",
+            appName = "信息",
+            conversationKey = "com.android.mms|菜鸟驿站",
+            sender = "菜鸟驿站",
+            sanitizedText = "您的快递已到达小区西门菜鸟驿站...",
+            briefChineseSummary = "您的快递已到达小区西门菜鸟驿站",
+            chargeAlert = null,
+            priority = Priority.NORMAL,
+            postedAt = now
+        )
+        assertEquals(
+            EarEnqueueResult.Dropped(EarEnqueueDropReason.DUPLICATE),
+            queue.enqueue(truncatedNoti)
+        )
+    }
+
+    @Test
+    fun deduplicatesDuplicateChargeAlertsAndExactHiddenReplays() {
+        val queue = EarPlaybackQueue(clock = { now })
+        val alert = ChargeAlert(ChargeKind.DEDUCTION, "6.00", "美团单车", "扣款")
+        val smsCharge = candidate(
+            key = "sms.broadcast:1",
+            text = "尾号1234扣款6.00元，商户美团单车",
+            sender = "95588",
+            chargeAlert = alert
+        ).copy(packageName = "sms.broadcast")
+        assertTrue(queue.enqueue(smsCharge) is EarEnqueueResult.Enqueued)
+
+        now += 1_000L
+        val appCharge = candidate(
+            key = "0|com.bank|2",
+            text = "您消费了6元美团单车",
+            sender = "工商银行",
+            chargeAlert = alert
+        ).copy(packageName = "com.bank")
+        assertEquals(
+            EarEnqueueResult.Dropped(EarEnqueueDropReason.DUPLICATE),
+            queue.enqueue(appCharge)
+        )
+
+        // Hidden-content exact replay is dropped, but a new hidden message passes.
+        val hiddenFirst = candidate(
+            key = "0|com.tencent.mm|88",
+            text = "",
+            conversationKey = "com.tencent.mm|hidden_chat",
+            postedAt = now
+        ).copy(contentHidden = true)
+        assertTrue(queue.enqueue(hiddenFirst) is EarEnqueueResult.Enqueued)
+        assertEquals(
+            EarEnqueueResult.Dropped(EarEnqueueDropReason.DUPLICATE),
+            queue.enqueue(hiddenFirst)
+        )
+        now += 1_000L
+        val hiddenSecond = hiddenFirst.copy(postedAt = now)
+        assertTrue(queue.enqueue(hiddenSecond) is EarEnqueueResult.Enqueued)
+    }
 }

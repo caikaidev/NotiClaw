@@ -4,4 +4,5 @@
          and cannot be restored elsewhere. -->
     <exclude domain="sharedpref" path="forward_config.xml" />
     <exclude domain="sharedpref" path="remote_ai_config.xml" />
+    <exclude domain="sharedpref" path="ear_cloud_relay_config.xml" />
 </full-backup-content>

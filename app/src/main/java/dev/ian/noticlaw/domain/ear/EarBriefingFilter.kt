@@ -29,7 +29,12 @@ data class EarBriefingCandidate(
     val briefChineseSummary: String?,
     val chargeAlert: ChargeAlert?,
     val priority: Priority,
-    val postedAt: Long
+    val postedAt: Long,
+    val sanitizedTitle: String? = null,
+    val sanitizedContext: String? = null,
+    val truncation: TruncationAnalysis = TruncationAnalysis(isTruncated = false),
+    /** The source app exposed no readable message text (redacted or media-only). */
+    val contentHidden: Boolean = false
 )
 
 sealed interface EarFilterOutcome {
@@ -39,7 +44,8 @@ sealed interface EarFilterOutcome {
 
 /**
  * Filters notifications for ear briefing with strict safety guardrails:
- * - Fails open (skips) on redacted, empty, structure-only, or media-only observations.
+ * - Skips empty or structure-only observations; redacted or media-only ones become a
+ *   content-free notice (or are skipped when [EarBriefingConfig.announceHiddenContent] is off).
  * - Blocks verification codes by default.
  * - Detects charge alerts deterministically so amounts never pass through an LLM.
  * - Filters noisy group chats and short/system fragments.
@@ -71,17 +77,20 @@ object EarBriefingFilter {
         chargeRules: ChargeRules = ChargeRules()
     ): EarFilterOutcome {
         val status = notification.observation.status
-        if (
-            status == ObservationStatus.REDACTED ||
-            status == ObservationStatus.EMPTY ||
-            status == ObservationStatus.STRUCTURE_ONLY ||
-            status == ObservationStatus.MEDIA_ONLY
-        ) {
+        if (status == ObservationStatus.EMPTY || status == ObservationStatus.STRUCTURE_ONLY) {
             return EarFilterOutcome.Rejected(EarFilterRejectReason.INCOMPLETE_OBSERVATION)
+        }
+        if (status == ObservationStatus.REDACTED || status == ObservationStatus.MEDIA_ONLY) {
+            return if (config.announceHiddenContent) {
+                acceptHiddenContent(notification, decision, config)
+            } else {
+                EarFilterOutcome.Rejected(EarFilterRejectReason.INCOMPLETE_OBSERVATION)
+            }
         }
 
         val rawTitle = notification.displayTitle()?.trim()
-        val rawBody = extractPrimaryBody(notification)
+        val extractedBody = extractPrimaryBody(notification)
+        val rawBody = extractedBody?.text
         val combinedRaw = listOfNotNull(rawTitle, rawBody).joinToString(" ").trim()
         if (combinedRaw.isEmpty()) {
             return EarFilterOutcome.Rejected(EarFilterRejectReason.EMPTY_AFTER_SANITIZATION)
@@ -134,6 +143,12 @@ object EarBriefingFilter {
             return EarFilterOutcome.Rejected(EarFilterRejectReason.SYSTEM_NOISE_OR_FRAGMENT)
         }
 
+        val rawTruncation = EarTruncationDetector.detect(
+            notification = notification,
+            primaryBody = unwrappedBody,
+            usedBigText = extractedBody?.fromBigText == true
+        )
+
         val sanitized = EarPiiSanitizer.sanitizeForTranslation(unwrappedBody)
         if (sanitized.isEmpty()) {
             return EarFilterOutcome.Rejected(EarFilterRejectReason.EMPTY_AFTER_SANITIZATION)
@@ -145,8 +160,25 @@ object EarBriefingFilter {
             return EarFilterOutcome.Rejected(EarFilterRejectReason.SYSTEM_NOISE_OR_FRAGMENT)
         }
 
+        val truncation = if (rawTruncation.isTruncated) {
+            rawTruncation.copy(
+                cleanedFragment = EarTruncationDetector.stripTrailingTruncationMarkers(sanitized)
+            )
+        } else {
+            TruncationAnalysis(isTruncated = false)
+        }
+
         val sender = EarPiiSanitizer.sanitizeSender(
             notification.messages.lastOrNull()?.sender ?: rawTitle
+        )
+        val sanitizedTitle = rawTitle
+            ?.let { EarPiiSanitizer.sanitizeForTranslation(it) }
+            ?.takeIf { it.isNotEmpty() && !it.equals(sanitized, ignoreCase = true) }
+            ?.take(MAX_CONTEXT_FIELD_CHARS)
+        val sanitizedContext = extractSanitizedContext(
+            notification = notification,
+            primaryBody = unwrappedBody,
+            rawTitle = rawTitle
         )
         return EarFilterOutcome.Accepted(
             EarBriefingCandidate(
@@ -163,21 +195,95 @@ object EarBriefingFilter {
                 },
                 chargeAlert = null,
                 priority = decision.priority,
-                postedAt = notification.postedAt
+                postedAt = notification.postedAt,
+                sanitizedTitle = sanitizedTitle,
+                sanitizedContext = sanitizedContext,
+                truncation = truncation
             )
         )
     }
 
-    private fun extractPrimaryBody(notification: NormalizedNotification): String? {
+    /**
+     * Apps such as WeChat with "hide message content" enabled, or photo/voice messages,
+     * expose no readable text. Instead of dropping them silently, accept a content-free
+     * candidate so the listener hears "New message from WeChat" without any invented detail.
+     */
+    private fun acceptHiddenContent(
+        notification: NormalizedNotification,
+        decision: NotificationDecision,
+        config: EarBriefingConfig
+    ): EarFilterOutcome {
+        if (config.onlyHighPriority && decision.priority != Priority.HIGH) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.PRIORITY_TOO_LOW)
+        }
+        val rawTitle = notification.displayTitle()?.trim()
+        val isGroup = isLikelyGroupChat(notification, rawTitle, body = "")
+        if (config.filterGroupChats && isGroup && decision.priority != Priority.HIGH) {
+            return EarFilterOutcome.Rejected(EarFilterRejectReason.GROUP_CHAT)
+        }
+        return EarFilterOutcome.Accepted(
+            EarBriefingCandidate(
+                notificationKey = notification.key,
+                packageName = notification.packageName,
+                appName = notification.appName,
+                conversationKey = buildConversationKey(notification.packageName, rawTitle),
+                sender = EarPiiSanitizer.sanitizeSender(
+                    notification.messages.lastOrNull()?.sender ?: rawTitle
+                ),
+                sanitizedText = "",
+                briefChineseSummary = null,
+                chargeAlert = null,
+                priority = decision.priority,
+                postedAt = notification.postedAt,
+                contentHidden = true
+            )
+        )
+    }
+    private data class ExtractedBody(
+        val text: String,
+        val fromBigText: Boolean
+    )
+
+    private fun extractPrimaryBody(notification: NormalizedNotification): ExtractedBody? {
         val lastMessage = notification.messages
             .lastOrNull { !it.text.isNullOrBlank() }
             ?.text
             ?.trim()
-        if (!lastMessage.isNullOrEmpty()) return lastMessage
+        if (!lastMessage.isNullOrEmpty()) return ExtractedBody(lastMessage, fromBigText = false)
 
-        notification.bigText?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
-        notification.body?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
-        return notification.textLines.lastOrNull(String::isNotBlank)?.trim()
+        notification.bigText?.trim()?.takeIf(String::isNotEmpty)?.let {
+            return ExtractedBody(it, fromBigText = true)
+        }
+        notification.body?.trim()?.takeIf(String::isNotEmpty)?.let {
+            return ExtractedBody(it, fromBigText = false)
+        }
+        return notification.textLines.lastOrNull(String::isNotBlank)?.trim()?.let {
+            ExtractedBody(it, fromBigText = false)
+        }
+    }
+
+    private fun extractSanitizedContext(
+        notification: NormalizedNotification,
+        primaryBody: String,
+        rawTitle: String?
+    ): String? {
+        val parts = linkedSetOf<String>()
+        fun addCandidate(raw: String?) {
+            val cleaned = raw?.let { EarPiiSanitizer.sanitizeForTranslation(it) }.orEmpty()
+            if (cleaned.length < 2) return
+            if (cleaned.equals(primaryBody, ignoreCase = true)) return
+            if (rawTitle != null && cleaned.equals(rawTitle, ignoreCase = true)) return
+            parts += cleaned.take(MAX_CONTEXT_FIELD_CHARS)
+        }
+        addCandidate(notification.subText)
+        addCandidate(notification.summaryText)
+        if (notification.messages.size >= 2) {
+            addCandidate(notification.messages[notification.messages.lastIndex - 1].text)
+        } else if (notification.textLines.size >= 2) {
+            addCandidate(notification.textLines[notification.textLines.lastIndex - 1])
+        }
+        if (parts.isEmpty()) return null
+        return parts.joinToString(" | ").take(MAX_TOTAL_CONTEXT_CHARS)
     }
 
     private fun isLikelyGroupChat(
@@ -190,11 +296,15 @@ object EarBriefingFilter {
             .distinct()
         if (distinctSenders.size >= 2) return true
         if (rawTitle != null && GROUP_TITLE_MARKER.containsMatchIn(rawTitle)) return true
-        if (NOTIFICATION_COUNT_PREFIX.containsMatchIn(body)) return true
+        // "[3条]" only counts unread messages; WeChat uses it for one-to-one chats too.
         val trimmedBody = NOTIFICATION_COUNT_PREFIX.replace(body.trim(), "")
         if (rawTitle != null && GROUP_SENDER_LINE.matches(trimmedBody)) {
             val prefix = trimmedBody.substringBefore(':').substringBefore('：').trim()
-            if (prefix.isNotEmpty() && !prefix.equals(rawTitle, ignoreCase = true)) {
+            if (
+                prefix.isNotEmpty() &&
+                !prefix.equals(rawTitle, ignoreCase = true) &&
+                prefix.lowercase() !in URL_SCHEMES
+            ) {
                 return true
             }
         }
@@ -205,7 +315,8 @@ object EarBriefingFilter {
         var text = NOTIFICATION_COUNT_PREFIX.replace(raw.trim(), "").trim()
         GROUP_SENDER_LINE.matchEntire(text)?.let { match ->
             val remainder = match.groupValues[1].trim()
-            if (remainder.length >= 2) {
+            val prefix = text.substringBefore(':').substringBefore('：').trim().lowercase()
+            if (remainder.length >= 2 && prefix !in URL_SCHEMES) {
                 text = remainder
             }
         }
@@ -214,4 +325,8 @@ object EarBriefingFilter {
 
     private fun buildConversationKey(packageName: String, title: String?): String =
         "$packageName|${title?.trim().orEmpty().lowercase()}"
+
+    private val URL_SCHEMES = setOf("http", "https")
+    private const val MAX_CONTEXT_FIELD_CHARS = 80
+    private const val MAX_TOTAL_CONTEXT_CHARS = 140
 }

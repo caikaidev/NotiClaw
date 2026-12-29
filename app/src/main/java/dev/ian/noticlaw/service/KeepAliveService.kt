@@ -16,8 +16,10 @@ import androidx.core.content.ContextCompat
 import dev.ian.noticlaw.MainActivity
 import dev.ian.noticlaw.NotiClawApp
 import dev.ian.noticlaw.R
+import dev.ian.noticlaw.ear.EarPlaybackService
 import dev.ian.noticlaw.forward.ForwardQueueCounts
 import dev.ian.noticlaw.ui.utils.PermissionUtils
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +38,10 @@ import timber.log.Timber
  * listener binding. It does no work of its own beyond that.
  */
 class KeepAliveService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "event=keep_alive_coroutine_error")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private var watchJob: Job? = null
     private var current: Notification? = null
 
@@ -87,6 +92,9 @@ class KeepAliveService : Service() {
                 } else {
                     ListenerHealth.requestRebind(this)
                 }
+            }
+            if (app.earConfigStore.config.value.enabled && !EarPlaybackService.isRunning) {
+                EarPlaybackService.sync(this, true)
             }
         }
     }
@@ -155,7 +163,7 @@ class KeepAliveService : Service() {
     companion object {
         const val CHANNEL_ID = "noticlaw_keep_alive"
         private const val NOTIFICATION_ID = 4101
-        private const val WATCHDOG_INTERVAL_MILLIS = 10 * 60_000L
+        private const val WATCHDOG_INTERVAL_MILLIS = 3 * 60_000L
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
