@@ -38,6 +38,12 @@ data class ConnectedHeadphone(
     val normalizedName: String
         get() = normalizeDeviceName(name)
 
+    fun isTrusted(trustedNames: Set<String>): Boolean {
+        if (kind == HeadphoneKind.WIRED) return true
+        val key = normalizedName
+        return key.isNotEmpty() && trustedNames.any { normalizeDeviceName(it).equals(key, ignoreCase = true) }
+    }
+
     companion object {
         fun normalizeDeviceName(raw: String): String =
             raw.trim().replace(Regex("""\s+"""), " ")
@@ -53,15 +59,7 @@ data class HeadphoneConnectionState(
         get() = connectedDevices.any { it.kind == HeadphoneKind.WIRED }
 
     fun trustedBluetoothDevices(trustedNames: Set<String>): List<ConnectedHeadphone> {
-        val normalizedTrusted = trustedNames
-            .map(ConnectedHeadphone::normalizeDeviceName)
-            .filter(String::isNotEmpty)
-            .map(String::lowercase)
-            .toSet()
-        return connectedDevices.filter { device ->
-            device.kind == HeadphoneKind.BLUETOOTH &&
-                device.normalizedName.lowercase() in normalizedTrusted
-        }
+        return connectedDevices.filter { it.kind == HeadphoneKind.BLUETOOTH && it.isTrusted(trustedNames) }
     }
 
     fun untrustedBluetoothDevices(trustedNames: Set<String>): List<ConnectedHeadphone> {

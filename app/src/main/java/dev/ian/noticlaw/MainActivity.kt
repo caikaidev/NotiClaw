@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
         // service that a background start could not bring back.
         val app = application as NotiClawApp
         KeepAliveService.sync(this, app.reliabilityConfigStore.config.value.keepAliveEnabled)
+        // Reconcile changes missed while the process was cached, even with briefing off.
+        app.headphoneStateMonitor.start()
         EarPlaybackService.sync(this, app.earConfigStore.config.value.enabled)
     }
 

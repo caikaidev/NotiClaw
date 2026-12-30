@@ -8,7 +8,8 @@ enum class EarEnqueueDropReason {
     DUPLICATE,
     GLOBAL_RATE_LIMITED,
     CONVERSATION_COOLDOWN,
-    EXPIRED_TTL
+    EXPIRED_TTL,
+    PLAYBACK_STOPPED
 }
 
 sealed interface EarEnqueueResult {
@@ -20,7 +21,8 @@ sealed interface EarEnqueueResult {
 data class EarQueuedItem(
     val candidate: EarBriefingCandidate,
     val enqueuedAtMillis: Long,
-    val burstSummaryEnglish: String? = null
+    val burstSummaryEnglish: String? = null,
+    val generation: Long = 0
 )
 
 /**
@@ -62,11 +64,20 @@ class EarPlaybackQueue(
     private val conversationCooldownUntil = HashMap<String, Long>()
     private val globalAcceptTimestamps = ArrayDeque<Long>()
 
+    // A stop also invalidates items already being filtered, translated or synthesized.
+    @Volatile
+    var generation: Long = 0
+        private set
+
     @Synchronized
     fun enqueue(
         candidate: EarBriefingCandidate,
-        maxPerMinute: Int = EarBriefingConfig.DEFAULT_MAX_PER_MINUTE
+        maxPerMinute: Int = EarBriefingConfig.DEFAULT_MAX_PER_MINUTE,
+        expectedGeneration: Long = generation
     ): EarEnqueueResult {
+        if (generation != expectedGeneration) {
+            return EarEnqueueResult.Dropped(EarEnqueueDropReason.PLAYBACK_STOPPED)
+        }
         val now = clock()
         pruneStateLocked(now)
 
@@ -111,14 +122,15 @@ class EarPlaybackQueue(
             val burstItem = EarQueuedItem(
                 candidate = candidate,
                 enqueuedAtMillis = now,
-                burstSummaryEnglish = burstEnglish
+                burstSummaryEnglish = burstEnglish,
+                generation = generation
             )
             addToBoundedQueueLocked(burstItem)
             globalAcceptTimestamps.addLast(now)
             return EarEnqueueResult.CoalescedBurst(burstItem)
         }
 
-        val item = EarQueuedItem(candidate = candidate, enqueuedAtMillis = now)
+        val item = EarQueuedItem(candidate = candidate, enqueuedAtMillis = now, generation = generation)
         addToBoundedQueueLocked(item)
         globalAcceptTimestamps.addLast(now)
         return EarEnqueueResult.Enqueued(item)
@@ -138,6 +150,7 @@ class EarPlaybackQueue(
 
     @Synchronized
     fun clear() {
+        generation++
         queue.clear()
     }
 
