@@ -604,6 +604,7 @@
     <string name="ear_service_title">NotiClaw ear briefing</string>
     <string name="ear_service_text_speaking">Speaking English briefing through headphones…</string>
     <string name="ear_service_text_headset_ready">Trusted headphones connected · ready when screen is off</string>
+    <string name="ear_service_text_bt_untrusted">Bluetooth audio connected · trust this device in settings to enable briefings</string>
     <string name="ear_service_text_standby">Standing by for wired or trusted Bluetooth headphones</string>
     <string name="ear_service_action_stop">Stop</string>
     <string name="ear_service_action_turn_off">Turn off</string>

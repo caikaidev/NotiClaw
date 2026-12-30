@@ -22,8 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,7 +53,7 @@ class EarPlaybackService : Service() {
             ACTION_DISABLE_BRIEFING -> {
                 app.earBriefingCoordinator.setEnabledFromUser(false)
                 if (startedAsForeground && !runningFlag.get()) {
-                    startInForeground(buildNotification(headsetReady = false, speaking = false))
+                    startInForeground(buildNotification(EarNotificationStatus.STANDBY))
                 }
                 stopSelf()
                 return START_NOT_STICKY
@@ -66,19 +64,18 @@ class EarPlaybackService : Service() {
             // If Android invoked us via startForegroundService, satisfy startForeground before stopSelf
             // to prevent Android 12+ ForegroundServiceDidNotStartInTimeException crashes.
             if (startedAsForeground && !runningFlag.get()) {
-                startInForeground(buildNotification(headsetReady = false, speaking = false))
+                startInForeground(buildNotification(EarNotificationStatus.STANDBY))
             }
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val initial = buildNotification(
-            headsetReady = app.headphoneStateMonitor.refreshSnapshot().hasEligibleOutput(
-                app.earConfigStore.config.value.trustedBluetoothDevices
-            ),
-            speaking = app.earTtsPlayer.isSpeaking
+        val initial = earNotificationStatus(
+            app.earConfigStore.config.value,
+            app.headphoneStateMonitor.refreshSnapshot(),
+            app.earBriefingCoordinator.isSpeaking.value
         )
-        if (!startInForeground(initial)) {
+        if (!startInForeground(buildNotification(initial))) {
             return START_NOT_STICKY
         }
         runningFlag.set(true)
@@ -86,25 +83,18 @@ class EarPlaybackService : Service() {
 
         if (observeJob?.isActive != true) {
             observeJob = scope.launch {
-                combine(
+                val manager = getSystemService(NotificationManager::class.java)
+                observeEarNotifications(
                     app.earConfigStore.config,
                     app.headphoneStateMonitor.state,
-                    app.earBriefingCoordinator.isSpeaking
-                ) { config, headset, speaking ->
-                    Triple(
-                        config.enabled,
-                        headset.hasEligibleOutput(config.trustedBluetoothDevices),
-                        speaking
-                    )
-                }.distinctUntilChanged().collect { (enabled, headsetReady, speaking) ->
-                    if (!enabled) {
-                        stopSelf()
-                        return@collect
-                    }
-                    val manager = getSystemService(NotificationManager::class.java)
-                    val notification = buildNotification(headsetReady, speaking)
+                    app.earBriefingCoordinator.isSpeaking,
+                    refreshOutputs = { app.headphoneStateMonitor.refreshSnapshot() }
+                ) { status ->
+                    val notification = buildNotification(status)
                     runCatching { manager.notify(NOTIFICATION_ID, notification) }
+                        .onFailure { Timber.w(it, "event=ear_notification_update_failed") }
                 }
+                stopSelf()
             }
         }
         return START_STICKY
@@ -131,13 +121,16 @@ class EarPlaybackService : Service() {
         }
     }
 
-    private fun buildNotification(headsetReady: Boolean, speaking: Boolean): Notification {
+    private fun buildNotification(status: EarNotificationStatus): Notification {
         ensureChannel(this)
-        val text = when {
-            speaking -> getString(R.string.ear_service_text_speaking)
-            headsetReady -> getString(R.string.ear_service_text_headset_ready)
-            else -> getString(R.string.ear_service_text_standby)
-        }
+        val text = getString(
+            when (status) {
+                EarNotificationStatus.SPEAKING -> R.string.ear_service_text_speaking
+                EarNotificationStatus.READY -> R.string.ear_service_text_headset_ready
+                EarNotificationStatus.BLUETOOTH_UNTRUSTED -> R.string.ear_service_text_bt_untrusted
+                EarNotificationStatus.STANDBY -> R.string.ear_service_text_standby
+            }
+        )
         val openSettingsIntent = PendingIntent.getActivity(
             this,
             0,

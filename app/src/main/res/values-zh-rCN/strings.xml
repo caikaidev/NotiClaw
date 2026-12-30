@@ -603,6 +603,7 @@
     <string name="ear_service_title">NotiClaw 耳机英文播报</string>
     <string name="ear_service_text_speaking">正在通过耳机播报英文通知…</string>
     <string name="ear_service_text_headset_ready">已连接信任耳机 · 息屏且空闲时自动播报</string>
+    <string name="ear_service_text_bt_untrusted">蓝牙音频已连接 · 请在设置中信任设备后再播报</string>
     <string name="ear_service_text_standby">等待连接有线耳机或已信任的蓝牙耳机</string>
     <string name="ear_service_action_stop">停止播报</string>
     <string name="ear_service_action_turn_off">关闭播报</string>
